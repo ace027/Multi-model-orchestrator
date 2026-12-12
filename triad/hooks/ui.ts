@@ -27,10 +27,27 @@ export function uiReminder(path: string, who: 'main' | 'agent' | 'coder'): strin
     (who === 'coder' ? ' Then add a "ui:" line to your reply with what it checked and found.' : '')
 }
 
-// A coder that changed UI files must report the check in a ui: line (or say why it could not run).
-export function uiReplyProblem(text: string, uiFiles: string[]): string | undefined {
+// The skill's checker (skills/ui-debug/check.cjs) appends one JSON line per run here.
+export const UI_RUNS = '.triad/ui/runs.jsonl'
+
+// Whether the checker ran (and loaded the app) at or after `since` (epoch ms).
+export function uiCheckedSince(runs: string | undefined, since: number): boolean {
+  for (const line of (runs ?? '').split('\n')) {
+    try {
+      const r = JSON.parse(line)
+      if (r && r.status === 'ran' && Number(r.createdAt) >= since) return true
+    } catch {}
+  }
+  return false
+}
+
+// A coder that changed UI files must report the check in a ui: line (or say why it could not run),
+// and a ui: line that reports a check needs a checker run after the coder's last UI write.
+export function uiReplyProblem(text: string, uiFiles: string[], checked = true): string | undefined {
   if (!uiFiles.length) return undefined
-  if (/^\s*ui:\s*\S/im.test(text.replace(/```[a-z]*\n?/gi, ''))) return undefined
+  const line = text.replace(/```[a-z]*\n?/gi, '').match(/^\s*ui:\s*(\S.*)$/im)
   const shown = uiFiles.slice(0, 3).join(', ') + (uiFiles.length > 3 ? ` and ${uiFiles.length - 3} more` : '')
-  return `you changed UI files (${shown}) but the reply has no "ui:" line; run the ${UI_SKILL} skill and report what it checked and found, or "ui: not run: <reason>"`
+  if (!line) return `you changed UI files (${shown}) but the reply has no "ui:" line; run the ${UI_SKILL} skill and report what it checked and found, or "ui: not run: <reason>"`
+  if (checked || /^not run\b/i.test((line[1] ?? '').trim())) return undefined
+  return `the "ui:" line reports a check, but the ${UI_SKILL} checker (check.cjs) has not loaded the app since your last change to ${shown}; run it again and report what it found, or "ui: not run: <reason>"`
 }

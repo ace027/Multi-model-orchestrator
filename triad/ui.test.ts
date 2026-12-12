@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
-import { isUiFile, uiReplyProblem } from './hooks/ui.ts'
+import { isUiFile, uiCheckedSince, uiReplyProblem } from './hooks/ui.ts'
 import { schemaProblems } from './hooks/policy.ts'
 
 const REPLY = 'status: done\nsummary: added the form\nchanges:\n- src/components/Form.tsx | added | form\nverify: npm test => 3 passed'
@@ -75,6 +75,37 @@ describe('UI hooks', () => {
     expect(String(first.deny)).toMatch(/run the triad:ui-debug skill and resend its block with a ui: line/)
     const second: any = await $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any)
     expect(second.deny).toBeUndefined()
+  })
+
+  test('a ui: line that reports a check needs a checker run after the last UI write', async ($, on) => {
+    world(on)
+    const files: Record<string, string> = {}
+    on('fs.read', (_$: any, e: any) => { if (e.path in files) return { value: files[e.path] }; throw new Error('ENOENT') })
+    let now = 1_000
+    on('clock.now', () => ({ value: now }))
+    let text = REPLY + '\nui: form at 1280 and 390 => 0 fixed, 0 open\nagentId: agent1'
+    on('tool.call', { tool: 'Agent' }, () => ({ result: 'x', text }) as any)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'build the form', description: 'c' })
+    // An old run from before the write does not count.
+    files['/repo/.triad/ui/runs.jsonl'] = JSON.stringify({ createdAt: 500, status: 'ran', issues: 0 }) + '\n'
+    await write($, 'src/components/Form.tsx', 'agent1')
+    const call = () => $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any)
+    expect(String(((await call()) as any).deny)).toMatch(/has not loaded the app since your last change/)
+    // A run after the write (a not-run line in the log does not count, a ran line does).
+    files['/repo/.triad/ui/runs.jsonl'] += JSON.stringify({ createdAt: 1_500, status: 'not-run', reason: 'x' }) + '\n'
+    files['/repo/.triad/ui/runs.jsonl'] += JSON.stringify({ createdAt: 2_000, status: 'ran', issues: 1 }) + '\n'
+    expect(((await call()) as any).deny).toBeUndefined()
+  })
+
+  test('uiCheckedSince and "ui: not run" lines', () => {
+    const log = ['{"createdAt":10,"status":"ran"}', 'garbage', '{"createdAt":30,"status":"not-run"}'].join('\n')
+    expect(uiCheckedSince(log, 5)).toBe(true)
+    expect(uiCheckedSince(log, 20)).toBe(false)
+    expect(uiCheckedSince(undefined, 0)).toBe(false)
+    expect(uiReplyProblem(REPLY + '\nui: not run: no browser', ['a.css'], false)).toBeUndefined()
+    expect(uiReplyProblem(REPLY + '\nui: home at 1280 => 0 fixed', ['a.css'], false)).toMatch(/has not loaded the app/)
   })
 
   test('a coder may run only the ui-debug skill', async ($, on) => {

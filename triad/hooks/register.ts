@@ -6,7 +6,7 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
-import { isUiFile, uiReminder, uiReplyProblem, UI_SKILL } from './ui.ts'
+import { isUiFile, uiCheckedSince, uiReminder, uiReplyProblem, UI_RUNS, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
 import { personaRank, planCheck, planWrite, processLine, projectInit, statusText, validateText } from './legion/handlers.ts'
@@ -48,6 +48,7 @@ const byToolUse: Record<string, string> = {}
 const retries: Record<string, number> = {}
 // UI files each agent changed ('main' for the main loop), and who was told to run the ui-debug skill.
 const uiFiles: Record<string, Set<string>> = {}
+const uiWriteAt: Record<string, number> = {}
 const uiReminded = new Set<string>()
 const tasks: Record<string, string> = {}
 const running = { coder: new Set<string>(), helper: new Set<string>() }
@@ -690,7 +691,9 @@ export const register: Register = (on, options) => {
     // The Legion executor's own agents reply in their brief's format (plan return
     // block, review findings), which the executor parses itself.
     if (legion.has(id) || String((e as any).description ?? '').startsWith(LEGION_MARK)) return r
-    const ui = opts.uiDebug && roles[id] === 'coder' ? uiReplyProblem(r.text, [...(uiFiles[id] ?? [])]) : undefined
+    const changedUi = opts.uiDebug && roles[id] === 'coder' ? [...(uiFiles[id] ?? [])] : []
+    const checked = changedUi.length ? uiCheckedSince(await ioOf($).read(UI_RUNS), uiWriteAt[id] ?? 0) : true
+    const ui = uiReplyProblem(r.text, changedUi, checked)
     const problems = [...schemaProblems(r.text), ...(ui ? [ui] : [])]
     if (!problems.length || (retries[id] ?? 0) >= opts.maxRetries) return r
     retries[id] = (retries[id] ?? 0) + 1
@@ -850,6 +853,7 @@ export const register: Register = (on, options) => {
     const path = rel(target)
     if (!isUiFile(path)) return r
     ;(uiFiles[key] ??= new Set()).add(path)
+    uiWriteAt[key] = await nowMs($)
     if (uiReminded.has(key)) return r
     uiReminded.add(key)
     const who = !e.agentId ? 'main' : roles[e.agentId] === 'coder' && !legion.has(e.agentId) ? 'coder' : 'agent'
