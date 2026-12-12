@@ -25,7 +25,7 @@ export const UI_CHECKER = 'skills/ui-debug/check.cjs'
 // Read by the agent after its first UI write since it last ran the skill. The main
 // loop finishes; an agent replies, and the orchestrator's own coders report a ui: line.
 export function uiReminder(path: string, who: 'main' | 'agent' | 'coder', checker = UI_CHECKER): string {
-  return `triad: ${path} is a UI file. Before you ${who === 'main' ? 'finish' : 'reply'}, run the ${UI_SKILL} skill (Skill tool) on the UI you changed: ` +
+  return `triad: ${path} ${path.includes(', ') ? 'are UI files' : 'is a UI file'}. Before you ${who === 'main' ? 'finish' : 'reply'}, run the ${UI_SKILL} skill (Skill tool) on the UI you changed: ` +
     `its checker (node ${checker}) loads it in Chromium at desktop and phone widths and reports console errors, layout and accessibility faults, with screenshots; look at them and fix what your change broke.` +
     (who === 'coder' ? ' Then add a "ui:" line to your reply with what it checked and found.' : '')
 }
@@ -69,4 +69,15 @@ export function uiReplyProblem(text: string, uiFiles: string[], runs = { ran: tr
     return runs.tried ? undefined : `you changed UI files (${shown}) and the "ui:" line says the check was not run, but the checker was never tried; ${how}. If it cannot load this UI it says why; for a UI it cannot load at all (native, desktop), run it with --reason "<why>"`
   }
   return runs.ran ? undefined : `the "ui:" line reports a check, but the checker has not loaded the app since your last change to ${shown}; ${how} again and report what it found`
+}
+
+// Bash edits: the UI files among git's changed and untracked files (`git ls-files -m -o
+// --exclude-standard -z`), each with a signature (mtime and size), before and after a command.
+export function uiListed(lsFilesZ: string, limit = 500): string[] {
+  return lsFilesZ.split('\0').filter(p => p && isUiFile(p)).slice(0, limit)
+}
+
+// UI files a command changed: listed only after it, or listed both times with another signature.
+export function uiChanged(before: Map<string, string>, after: Map<string, string>): string[] {
+  return [...after].filter(([p, sig]) => before.get(p) !== sig).map(([p]) => p)
 }

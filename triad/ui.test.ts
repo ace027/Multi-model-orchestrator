@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
-import { isUiFile, uiFilesInReply, uiReplyProblem, uiRunsSince } from './hooks/ui.ts'
+import { isUiFile, uiChanged, uiFilesInReply, uiListed, uiReplyProblem, uiRunsSince } from './hooks/ui.ts'
 import { schemaProblems } from './hooks/policy.ts'
 
 const REPLY = 'status: done\nsummary: added the form\nchanges:\n- src/components/Form.tsx | added | form\nverify: npm test => 3 passed'
@@ -134,6 +134,46 @@ describe('UI hooks', () => {
     files['/repo/.triad/ui/runs.jsonl'] = JSON.stringify({ createdAt: 1_500, status: 'ran', issues: 0 }) + '\n'
     text = text.replace('ui: not run: no browser', 'ui: / at 1280 and 390 => 1 fixed, 0 open')
     expect(((await call()) as any).deny).toBeUndefined()
+  })
+
+  test('uiListed and uiChanged', () => {
+    expect(uiListed('src/App.tsx\0src/api.ts\0dist/app.css\0index.html\0')).toEqual(['src/App.tsx', 'index.html'])
+    const before = new Map([['a.css', '1:10'], ['b.html', '1:20']])
+    const after = new Map([['a.css', '1:10'], ['b.html', '2:25'], ['c.vue', '3:5']])
+    expect(uiChanged(before, after)).toEqual(['b.html', 'c.vue'])
+  })
+
+  test('UI files changed by a Bash command are noted like a write; other Bash calls are not', async ($, on) => {
+    world(on)
+    // A fake working tree: git lists what changed, stat gives each file a signature.
+    const tree: Record<string, string> = { 'src/app.css': '1:10' }
+    on('process.run', (_$: any, e: any) => ({ value: { exitCode: e.argv[0] === 'git' ? 0 : 1, stdout: Object.keys(tree).join('\0') + '\0', stderr: '' } }))
+    on('fs.stat', (_$: any, e: any) => { const sig = tree[e.path.replace('/repo/', '')]; if (!sig) throw new Error('ENOENT'); const [m, s] = sig.split(':'); return { value: { kind: 'file', mtimeMs: Number(m), size: Number(s), isLink: false } } })
+    let effect = () => {}
+    on('tool.call', { tool: 'Bash' }, () => { effect(); return { result: 'ok', text: 'ok' } as any })
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    const bash = () => $.tool.call({ tool: 'Bash', command: 'x' } as any) as any
+    expect(reminded(await bash())).toBe(false) // nothing changed
+    effect = () => { tree['src/api.ts'] = '1:1' }
+    expect(reminded(await bash())).toBe(false) // not a UI file
+    effect = () => { tree['src/app.css'] = '2:12'; tree['index.html'] = '2:40' }
+    const r: any = await bash()
+    expect(reminded(r)).toBe(true)
+    expect(r.context.join('\n')).toMatch(/src\/app\.css, index\.html are UI files/)
+    // A coder's Bash edit counts toward its reply check, so it is sent back without a ui: line.
+    const c = await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'restyle', description: 'c' })
+    effect = () => { tree['src/app.css'] = '3:14' }
+    const cr: any = await $.tool.call({ tool: 'Bash', command: 'sed -i x src/app.css', agentId: c.agentId } as any)
+    expect(cr.context.join('\n')).toMatch(/add a "ui:" line/)
+  })
+
+  test('outside a git repository, Bash calls are left alone', async ($, on) => {
+    world(on)
+    on('process.run', () => ({ value: { exitCode: 128, stdout: '', stderr: 'not a git repository' } }))
+    on('tool.call', () => ({ result: 'ok', text: 'ok' }) as any)
+    await start($)
+    expect(reminded(await $.tool.call({ tool: 'Bash', command: 'x' } as any))).toBe(false)
   })
 
   test('a coder may run only the ui-debug skill', async ($, on) => {
