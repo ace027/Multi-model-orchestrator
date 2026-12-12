@@ -6,6 +6,7 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
+import { isUiFile, uiChanged, uiFilesInReply, uiListed, uiReminder, uiReplyProblem, uiRunsSince, UI_BRIEF, UI_CHECKER, UI_RUNS, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
 import { personaRank, planCheck, planWrite, processLine, projectInit, statusText, validateText } from './legion/handlers.ts'
@@ -45,6 +46,16 @@ const parents: Record<string, string | undefined> = {}
 const writable: Record<string, string[]> = {}
 const byToolUse: Record<string, string> = {}
 const retries: Record<string, number> = {}
+// UI files each agent changed ('main' for the main loop), and who was told to run the ui-debug skill.
+const uiFiles: Record<string, Set<string>> = {}
+const uiWriteAt: Record<string, number> = {}
+const uiStartAt: Record<string, number> = {}
+// When each UI path was last written with Write/Edit, so a Bash call running at the same time is not blamed for it.
+const uiToolWriteAt: Record<string, number> = {}
+// When each agent's Bash output last showed the checker loading the app, or trying to (it may delete .triad/ afterwards).
+const uiCheckRanAt: Record<string, number> = {}
+const uiCheckTriedAt: Record<string, number> = {}
+const uiReminded = new Set<string>()
 const tasks: Record<string, string> = {}
 const running = { coder: new Set<string>(), helper: new Set<string>() }
 const reserved = { coder: 0, helper: 0 }
@@ -217,6 +228,34 @@ async function nowMs($: any): Promise<number> {
   try { return Number(await $.clock.now()) } catch { return Date.now() }
 }
 
+// UI files changed by the main loop, a coder or a workflow agent (not a helper): recorded for
+// the reply check, and the writer reads a reminder to run the ui-debug skill, once until it runs it.
+async function noteUi($: any, agentId: string | undefined, paths: string[], at?: number): Promise<string | undefined> {
+  const key = agentId ?? 'main'
+  for (const p of paths) (uiFiles[key] ??= new Set()).add(p)
+  uiWriteAt[key] = at ?? (await nowMs($))
+  if (uiReminded.has(key)) return undefined
+  uiReminded.add(key)
+  const who = !agentId ? 'main' : roles[agentId] === 'coder' && !legion.has(agentId) ? 'coder' : 'agent'
+  return uiReminder(paths.join(', '), who, `${$.plugin.root}/${UI_CHECKER}`)
+}
+
+// UI files a Bash command changed (a script, sed, a generator) are found from git's changed and
+// untracked UI files, with mtime and size, before and after the command. Outside a git repository
+// this finds nothing; coders' Bash edits are still caught by their reply's changes: list.
+async function uiSnapshot($: any): Promise<Map<string, string> | undefined> {
+  const r = await ioOf($).run(['git', 'ls-files', '-m', '-o', '--exclude-standard', '-z'], { timeoutMs: 10_000 })
+  if (r.exitCode !== 0) return undefined
+  const snap = new Map<string, string>()
+  for (const p of uiListed(r.stdout)) {
+    try {
+      const st: any = await $.fs.stat(`${cwd}/${p}`)
+      snap.set(p, `${st.mtimeMs}:${st.size}`)
+    } catch { snap.set(p, 'gone') }
+  }
+  return snap
+}
+
 async function waitForAnswer($: any, agentId: string, ms: number): Promise<string | undefined> {
   let answer: string | undefined = finished[agentId]
   delete finished[agentId]
@@ -301,6 +340,7 @@ async function cancelWait($: any, agentId: string) {
   await $.fs.write(w.marker, 'cancelled')
 }
 
+const UI_CHECKER_RE = /check\.cjs\b/
 const rel = (path: string) => (path.startsWith(cwd + '/') ? path.slice(cwd.length + 1) : path)
 
 function ioOf($: any, root = cwd): Io {
@@ -588,8 +628,9 @@ export const register: Register = (on, options) => {
     let r
     try {
       // The orchestrator's own coder briefs get the lean rules here; workflow briefs got them in agentsOf.
-      const lean = role === 'coder' && opts.lean !== 'off' && !e.description.startsWith(LEGION_MARK)
-      r = await next({ ...e, ...(lean ? { prompt: `${e.prompt}\n\n${leanBrief(opts.lean)}` } : {}), model: opts.allOpus ? 'opus' : modelFor[e.description] ?? modelOfType(type) ?? MODEL_FOR[role], background: false })
+      const own = role === 'coder' && !e.description.startsWith(LEGION_MARK)
+      const extra = [own && opts.lean !== 'off' ? leanBrief(opts.lean) : '', own && opts.uiDebug ? UI_BRIEF : ''].filter(Boolean)
+      r = await next({ ...e, ...(extra.length ? { prompt: [e.prompt, ...extra].join('\n\n') } : {}), model: opts.allOpus ? 'opus' : modelFor[e.description] ?? modelOfType(type) ?? MODEL_FOR[role], background: false })
     } finally {
       reserved[role]--
     }
@@ -605,7 +646,7 @@ export const register: Register = (on, options) => {
         written[id] = new Set()
       }
       tasks[id] = e.prompt
-      if (role === 'coder') startedAt[id] = await nowMs($)
+      if (role === 'coder') startedAt[id] = uiStartAt[id] = await nowMs($)
       if (e.description.startsWith(LEGION_MARK)) legion.add(id)
       ensureAgent(ledger, id, { role, type, parent: parent ?? 'main', depth, status: 'running' })
       await publish($)
@@ -686,14 +727,25 @@ export const register: Register = (on, options) => {
     // The Legion executor's own agents reply in their brief's format (plan return
     // block, review findings), which the executor parses itself.
     if (legion.has(id) || String((e as any).description ?? '').startsWith(LEGION_MARK)) return r
-    const problems = schemaProblems(r.text)
+    // UI files a coder wrote with Write/Edit, plus those its changes: list names (edits made through Bash).
+    const changedUi = opts.uiDebug && roles[id] === 'coder' ? [...new Set([...(uiFiles[id] ?? []), ...uiFilesInReply(r.text).map(rel)])] : []
+    const log = changedUi.length ? await ioOf($).read(UI_RUNS) : undefined
+    const since = uiStartAt[id] ?? 0
+    const wrote = uiWriteAt[id] ?? since
+    const runs = changedUi.length
+      ? { ran: uiRunsSince(log, wrote).ran || (uiCheckRanAt[id] ?? -1) >= wrote, tried: uiRunsSince(log, since).tried || (uiCheckTriedAt[id] ?? -1) >= since }
+      : undefined
+    const ui = uiReplyProblem(r.text, changedUi, runs, `${$.plugin.root}/${UI_CHECKER}`)
+    const problems = [...schemaProblems(r.text), ...(ui ? [ui] : [])]
     if (!problems.length || (retries[id] ?? 0) >= opts.maxRetries) return r
     retries[id] = (retries[id] ?? 0) + 1
     ledger.rejectedReplies++
     return {
       deny:
         `triad: the reply from agent ${id} did not follow the return schema (${problems.join('; ')}). ` +
-        `Send it a message (SendMessage to ${id}) asking it to resend only the status/summary/changes/verify block.`,
+        (ui && problems.length === 1
+          ? `Send it a message (SendMessage to ${id}) passing this on: it should run the ${UI_SKILL} checker as described, fix what it finds, and resend its block with the ui: line.`
+          : `Send it a message (SendMessage to ${id}) asking it to resend only the status/summary/changes/verify block${ui ? ' with a ui: line' : ''}.`),
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the reply check failed before the agent ran. Try again.' }))
 
@@ -813,7 +865,7 @@ export const register: Register = (on, options) => {
     }
     if (text === undefined) return r
     const result = rewrite(e.tool, r.result, text, !!r.isError)
-    return result === undefined ? r : { result, ...(r.isError ? { isError: true } : {}) }
+    return result === undefined ? r : { result, ...(r.isError ? { isError: true } : {}), ...(r.context ? { context: r.context } : {}) }
   }).catch(($, e, next) => next(e))
 
   on('session.measure', async ($, e, next) => {
@@ -825,8 +877,50 @@ export const register: Register = (on, options) => {
   // Planning's cost runs from here to its last plan_write or plan_check.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     if (!e.agentId && (e as any).skill === 'triad:plan') planMark = spentOf(ledger)
+    // Subagents have the Skill tool for ui-debug only; the /triad:* workflow stays with the orchestrator.
+    if (e.agentId && roles[e.agentId] && (e as any).skill !== UI_SKILL) return { deny: `triad: an agent may run only the ${UI_SKILL} skill.` }
+    // A ui-debug run covers the UI written so far; a later UI write reminds again.
+    if ((e as any).skill === UI_SKILL) uiReminded.delete(e.agentId ?? 'main')
     return next(e)
   })
+
+  // UI files written with Write/Edit (see noteUi).
+  on('tool.call', { tool: WRITE_TOOLS as BuiltinToolName[] }, async ($, e, next) => {
+    const r: any = await next(e)
+    if (!opts.uiDebug || r.deny || r.isError) return r
+    const target = (e as any).file_path ?? (e as any).notebook_path ?? ''
+    if (!target || (e.agentId && roles[e.agentId] === 'helper')) return r
+    const path = rel(target)
+    if (!isUiFile(path)) return r
+    uiToolWriteAt[path] = await nowMs($)
+    const note = await noteUi($, e.agentId, [path])
+    return note ? { ...r, context: [...(r.context ?? []), note] } : r
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the UI check failed before the write ran. Try again.' }))
+
+  // UI files changed by a Bash command (see uiSnapshot).
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    if (!opts.uiDebug || (e.agentId && roles[e.agentId] === 'helper')) return next(e)
+    const t0 = await nowMs($)
+    const before = await uiSnapshot($).catch(() => undefined)
+    const r: any = await next(e)
+    if (r.deny) return r
+    // A checker run in this command, seen in its output.
+    const key = e.agentId ?? 'main'
+    const out = typeof r.text === 'string' ? r.text : ''
+    const checked = UI_CHECKER_RE.test(String((e as any).command ?? '')) && /ui-check: \d+ page loads/.test(out)
+    if (checked || (UI_CHECKER_RE.test(String((e as any).command ?? '')) && /ui-check: not run/.test(out))) {
+      const now = await nowMs($)
+      uiCheckTriedAt[key] = now
+      if (checked) uiCheckRanAt[key] = now
+    }
+    if (!before) return r
+    const after = await uiSnapshot($).catch(() => undefined)
+    const changed = after ? uiChanged(before, after).filter(p => !((uiToolWriteAt[p] ?? -1) >= t0)) : []
+    if (!changed.length) return r
+    // An edit and a check in one command (sed ... && node check.cjs): the edit came first.
+    const note = await noteUi($, e.agentId, changed, checked ? t0 : undefined)
+    return note ? { ...r, context: [...(r.context ?? []), note] } : r
+  }).catch(($, e, next) => next(e))
 
   // Read-only tools that spend nothing stay open once a budget is reached.
   const FREE_TOOLS = new Set(['planning_status', 'estimate'])

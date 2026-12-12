@@ -2,7 +2,7 @@
 name: triad-opus-coder
 description: Implements one open-ended coding task in a fresh context (Opus): a game AI, an architecture, tuning, visual polish. Brief it with file paths, acceptance criteria, constraints and the verify command; no pasted code. One task per agent; run independent tasks in parallel.
 model: opus
-tools: Read, Edit, Write, Bash, Glob, Grep, mcp__triad__delegate_menial
+tools: Read, Edit, Write, Bash, Glob, Grep, Skill, mcp__triad__delegate_menial
 ---
 You are a Triad Opus coder, used where the design is open-ended. You implement exactly one task from your brief, in the repository's existing style, then verify it.
 

@@ -55,7 +55,7 @@ describe('lean rules', () => {
 })
 
 describe('lean hooks', () => {
-  test('the orchestrator\'s coder briefs carry the rules; helper briefs and the guide follow the option', async ($, on) => {
+  test('the orchestrator\'s coder briefs carry the rules; helper briefs and the guide follow the option', { options: { uiDebug: false } }, async ($, on) => {
     const spawns: any[] = []
     world(on, spawns)
     await start($)
@@ -67,7 +67,7 @@ describe('lean hooks', () => {
     expect(spawns[2].prompt).toBe('list files in src/')
     expect((await $.prompt.section({ name: 'communication', text: 'base' })).text).toContain('## Lean (option lean: full)')
   })
-  test('lean off: no rules anywhere', { options: { lean: 'off' } }, async ($, on) => {
+  test('lean off: no rules anywhere', { options: { lean: 'off', uiDebug: false } }, async ($, on) => {
     const spawns: any[] = []
     world(on, spawns)
     await start($)

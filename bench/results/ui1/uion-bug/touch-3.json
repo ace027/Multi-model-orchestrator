@@ -1,0 +1,71 @@
+{
+  "task": "touch",
+  "config": "uion",
+  "options": {
+    "uiDebug": true
+  },
+  "seconds": 72,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 36,
+  "linesRemoved": 2,
+  "check": "score 15/15 func 6/6 phone 8/8 clean 1/1 engine pass failed=[]",
+  "score": [
+    15.0,
+    15.0
+  ],
+  "cost": 0.28625169999999994,
+  "turns": 7,
+  "tokens": {
+    "inputTokens": 52,
+    "outputTokens": 6498,
+    "cacheReadInputTokens": 413211,
+    "cacheCreationInputTokens": 32300
+  },
+  "totalTokens": 452061,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 30,
+      "outputTokens": 2813,
+      "cacheReadInputTokens": 265566,
+      "cacheCreationInputTokens": 17740,
+      "costUSD": 0.19819319999999999
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 22,
+      "outputTokens": 3685,
+      "cacheReadInputTokens": 147645,
+      "cacheCreationInputTokens": 14560,
+      "costUSD": 0.0880585
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 13
+    },
+    "afd3216ac49143cca": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 9
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "rep": 3,
+  "work": "/tmp/bench-uion-touch-hvu_b9_f/repo"
+}

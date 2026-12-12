@@ -49,6 +49,7 @@ For a structured project, use the Legion workflow:
 | `/triad:auto` | The whole project hands-off: start if needed, then plan, build and review each phase with no questions. Run it again to resume. `--estimate` plans every phase and shows the expected cost per phase without building; the rates scale to what your own past steps cost. Pair it with `maxProjectSpend`. Sends a push notification when it finishes or stops (option `notify`). |
 | `/triad:quick` | One small task outside the plan. |
 | `/triad:audit` | A read-only audit of the repo or a folder: bugs, security, scale, missing tests, speed and what to delete, ranked in plain English. |
+| `/triad:ui-debug` | Check a UI change in a real browser (see UI debugging). Triad runs it on its own after UI files change. |
 | `/triad status`, `/triad validate`, `/triad debt` | Where the project is and what to run next; schema checks; the `shortcut:` comments in the code. No model calls. |
 
 [`../docs/commands.md`](../docs/commands.md) lists all 22 commands with their arguments. [`../docs/control-modes.md`](../docs/control-modes.md) explains how much freedom agents get during a build.
@@ -66,6 +67,15 @@ The option `lean` (default `full`) adds rules adapted from [Ponytail](https://gi
 - **`/triad debt`** lists the `shortcut:` comments and flags the ones that never say when to upgrade; retros and milestone summaries list those.
 
 `lite` only builds what was asked and names smaller options; `ultra` also cuts, while planning, the scope a phase goal does not justify (recorded as assumed decisions); `off` turns the rules off. Helpers and read-only reviewers' work is unchanged. The material taken from Ponytail and its MIT notice are in `PONYTAIL-NOTICE.md`.
+
+## UI debugging
+
+The option `uiDebug` (default on) makes every UI change get checked in a browser before it counts as done, in any app Triad works on:
+
+- **The skill** `triad:ui-debug` runs a checker that ships with Triad (`skills/ui-debug/check.cjs`). It drives Chromium with Playwright (the project's own copy, a global one, or one installed once into `~/.cache/triad/ui`, never into the project), starts the app or serves its files, and loads the routes the change affects at 1280 and 390 px wide. For each it records console errors, page errors, failed requests and screenshots, flags layout faults (horizontal overflow, overlapping or off-screen controls, clipped text, broken images) and accessibility basics (unnamed buttons and inputs, missing `alt`, unlabeled fields, low contrast), and runs scripted clicks, fills and key presses with a screenshot after each. It writes `.triad/ui/<name>/report.json` and logs every run in `.triad/ui/runs.jsonl`. The agent then looks at the screenshots and fixes what its change broke within about 3 rounds; problems that were there before are listed, not fixed. A UI that cannot run in the environment (native mobile, desktop) gets its build and UI tests instead, and the report says what was not checked.
+- **When it runs:** Triad watches writes. When the orchestrator, a coder or a workflow agent writes a UI file (markup, styles, component and template formats, Android layouts, and code under folders such as `components/`, `pages/`, `screens/`; not tests, stories or build output), the writer is told to run the skill. This covers files written with Write or Edit and, in a git repository, files a Bash command changes (a script, `sed`, a generator): Triad compares git's changed and untracked UI files, with their modification times and sizes, before and after each Bash call. It is told again after a later UI write.
+- **Coders report it.** A coder that changed UI files must end its reply with a `ui:` line saying what the check covered and found, or `ui: not run: <reason>`. A reply without one, or whose `ui:` line reports a check when `runs.jsonl` has no run newer than the coder's last UI write, is sent back once. Coders have the Skill tool for this skill only. Helpers are not asked.
+- **Cost:** on the `touch` bench task (touch controls for a page with a phone layout bug) the check added about $0.01 a run (4%) and 10 s, and raised the pass rate from 2/4 to 4/4 ([`../docs/results.md`](../docs/results.md)). Turn it off with `uiDebug: false`.
 
 ## Cost
 
@@ -114,6 +124,7 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `lightPlans` | 2 | A phase with at most this many plans runs the light process: planning skips the board, spec, proposals, persona table and security and design passes, and review uses two reviewers for two cycles (plus a closing round when the last cycle only raised a few new findings). 0: always the full process. |
 | `fixMinor` | true | After a review passes, one coder round fixes its minor and medium-confidence findings; the checks run again and the round is undone if one fails. |
 | `notify` | true | When `/triad:auto` finishes or stops, send one push notification line: how far it got, why it stopped, the spend. Needs push notifications on in Claude Code. |
+| `uiDebug` | true | Agents that change UI files run the `triad:ui-debug` browser check; coders report it in a `ui:` line (see UI debugging). |
 | `lean` | full | The smallest complete change (see Lean): `off`, `lite`, `full` or `ultra`. |
 | `openPane` | false | Open the Triad pane at session start. A pane opened this way seats from 144 terminal columns; `/triad pane` opens it at any width. |
 
@@ -146,4 +157,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.1.0.
+Version 1.2.0.
