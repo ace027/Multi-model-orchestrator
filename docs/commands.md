@@ -100,6 +100,14 @@ Read-only quality audit of a repo or folder, ranked, in plain English; changes n
 
 After Ponytail's `/ponytail-audit`. The orchestrator maps the scope (from `CODEBASE.md` when there is one) and splits it by area, never by topic, so no file is read twice: up to 40 source files is one area, larger scopes up to 3, riskiest first. One read-only Sonnet run per area (`engineering-senior-developer`, in parallel) looks for bugs, security and data-loss risks, what breaks at the expected load, risky code without a test, big slowdowns, and lean findings (delete, reuse, standard library, needless abstraction, merge, split). Every finding needs a concrete failing case. The orchestrator merges them into at most 20, numbered across Must fix, Should fix and Nice to have, each with What this is, Problem, Fix and If we skip it, then a verdict, the lines that could go, and what was not checked. `--save` writes `.planning/AUDIT.md` (or `AUDIT.md`).
 
+### /triad:ui-debug
+
+`/triad:ui-debug`
+
+Check a UI change in a real browser and fix what it broke. A skill rather than a workflow command: Triad tells the agent that wrote a UI file to run it (option `uiDebug`), and you can run it yourself.
+
+It lists the changed UI files and the screens they affect, starts the app (a dev or preview script, the framework's command, or a static server), and with Playwright loads each screen at 1280x800 and 390x844. It records console errors, page errors and failed requests, saves screenshots to `.triad/ui/`, flags layout faults and accessibility basics, exercises the changed controls (click, fill, keyboard focus), and reads the screenshots. It fixes what the change caused, rechecks (about 3 rounds or 10 minutes at most), lists earlier problems without fixing them, and stops the server. The result is one line, `ui: <screens> at 1280 and 390 => <n> fixed, <m> open`, or `ui: not run: <reason>` with what it checked instead. A coder that changed UI files must put that line in its reply or the reply is sent back once.
+
 ### /triad:polish
 
 `/triad:polish [path | glob | --phase N] [--scope=changed|dependents|directory] [--dry-run] [--preview] [--save] [--auto]`

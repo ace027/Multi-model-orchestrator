@@ -1,0 +1,99 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import { isUiFile, uiReplyProblem } from './hooks/ui.ts'
+import { schemaProblems } from './hooks/policy.ts'
+
+const REPLY = 'status: done\nsummary: added the form\nchanges:\n- src/components/Form.tsx | added | form\nverify: npm test => 3 passed'
+
+function world(on: any) {
+  mock.store(on)
+  on('session.start', () => ({ cwd: '/repo' }))
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('tool.register', (_$: any, e: any) => ({ value: { tool: 'mcp__triad__' + e.name } }))
+  on('command.register', (_$: any, e: any) => ({ value: { command: e.name } }))
+  on('fs.write', () => ({ value: undefined }))
+  let n = 0
+  on('agent.spawn', (_$: any, e: any) => ({ model: e.model, agentId: `agent${++n}` }))
+}
+const start = ($: any) => $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
+const write = ($: any, path: string, agentId?: string) => $.tool.call({ tool: 'Write', file_path: `/repo/${path}`, content: 'x', agentId } as any)
+const reminded = (r: any) => (r.context ?? []).some((c: string) => c.includes('triad:ui-debug'))
+
+describe('UI files', () => {
+  test('markup, styles, components and screens are UI; tests, builds and plain logic are not', () => {
+    const ui = ['index.html', 'src/App.tsx', 'src/app.css', 'web/Card.vue', 'src/routes/+page.svelte', 'styles/main.scss',
+      'src/components/button.ts', 'lib/screens/home.dart', 'app/src/main/res/layout/activity_main.xml', 'templates/base.html.erb', 'Views/Main.xaml']
+    const notUi = ['src/api/client.ts', 'src/utils/date.js', 'server.py', 'src/App.test.tsx', 'tests/ui.html', 'dist/app.css',
+      'src/components/Button.stories.tsx', 'node_modules/x/index.html', 'src/types.d.ts', 'README.md', 'res/raw/data.xml', 'vendor/jquery.min.js']
+    expect(ui.filter(p => !isUiFile(p))).toEqual([])
+    expect(notUi.filter(isUiFile)).toEqual([])
+  })
+
+  test('a coder reply needs a ui: line only when the coder changed UI files', () => {
+    expect(uiReplyProblem(REPLY, [])).toBeUndefined()
+    expect(uiReplyProblem(REPLY, ['src/components/Form.tsx'])).toMatch(/no "ui:" line/)
+    expect(uiReplyProblem(REPLY + '\nui: form at 1280 and 390 => 1 fixed, 0 open', ['src/components/Form.tsx'])).toBeUndefined()
+    expect(uiReplyProblem(REPLY + '\nui: not run: no browser in this environment', ['a.css'])).toBeUndefined()
+    expect(uiReplyProblem(REPLY + '\nui:', ['a.css'])).toMatch(/no "ui:" line/)
+    // The ui: line does not disturb the rest of the reply schema.
+    expect(schemaProblems(REPLY + '\nui: form => 0 fixed, 0 open')).toEqual([])
+  })
+})
+
+describe('UI hooks', () => {
+  test('the first UI write is followed by a reminder to run the skill; running it re-arms the reminder', async ($, on) => {
+    world(on)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    expect(reminded(await write($, 'src/api.ts'))).toBe(false)
+    const first: any = await write($, 'src/App.tsx')
+    expect(reminded(first)).toBe(true)
+    expect(first.context.join('\n')).toMatch(/Before you finish/)
+    expect(reminded(await write($, 'src/app.css'))).toBe(false)
+    await $.tool.call({ tool: 'Skill', skill: 'triad:ui-debug' } as any)
+    expect(reminded(await write($, 'src/app.css'))).toBe(true)
+  })
+
+  test('a coder is reminded to report a ui: line; a helper is not reminded', async ($, on) => {
+    world(on)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    const c = await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'build the form', description: 'c' })
+    const r: any = await write($, 'src/components/Form.tsx', c.agentId)
+    expect(r.context.join('\n')).toMatch(/add a "ui:" line/)
+    const h = await $.agent.spawn({ subagentType: 'triad:triad-helper', prompt: 'Stub src/components/Stub.tsx', description: 'h' })
+    expect(reminded(await write($, 'src/components/Stub.tsx', h.agentId))).toBe(false)
+  })
+
+  test('a coder that changed UI and replied without a ui: line is sent back once', async ($, on) => {
+    world(on)
+    on('tool.call', { tool: 'Agent' }, () => ({ result: 'x', text: REPLY + '\nagentId: agent1' }) as any)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'build the form', description: 'c' })
+    await write($, 'src/components/Form.tsx', 'agent1')
+    const first: any = await $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any)
+    expect(String(first.deny)).toMatch(/run the triad:ui-debug skill and resend its block with a ui: line/)
+    const second: any = await $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any)
+    expect(second.deny).toBeUndefined()
+  })
+
+  test('a coder may run only the ui-debug skill', async ($, on) => {
+    world(on)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    const c = await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'x', description: 'c' })
+    expect(((await $.tool.call({ tool: 'Skill', skill: 'triad:plan', agentId: c.agentId } as any)) as any).deny).toMatch(/only the triad:ui-debug skill/)
+    expect(((await $.tool.call({ tool: 'Skill', skill: 'triad:ui-debug', agentId: c.agentId } as any)) as any).deny).toBeUndefined()
+  })
+
+  test('uiDebug off: no reminders and no ui: line required', { options: { uiDebug: false } }, async ($, on) => {
+    world(on)
+    on('tool.call', { tool: 'Agent' }, () => ({ result: 'x', text: REPLY + '\nagentId: agent1' }) as any)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'build the form', description: 'c' })
+    expect(reminded(await write($, 'src/components/Form.tsx', 'agent1'))).toBe(false)
+    const r: any = await $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any)
+    expect(r.deny).toBeUndefined()
+  })
+})

@@ -1,6 +1,6 @@
 {
   "name": "triad",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": { "name": "ace027" },
   "homepage": "https://github.com/ace027/Multi-model-orchestrator",
   "description": "Tiered-model orchestration: Opus orchestrates and takes open-ended coding, Sonnet codes, Haiku does menial work. The mod enforces the tiers and keeps a token ledger.",
@@ -106,6 +106,12 @@
       "type": "boolean",
       "title": "Fix minor review findings",
       "description": "After a review passes, one coder pass fixes the minor and medium-confidence findings that name a file, then the tests run again; the pass is reverted if they fail.",
+      "default": true
+    },
+    "uiDebug": {
+      "type": "boolean",
+      "title": "UI debugging",
+      "description": "An agent that changes a UI file (markup, styles, components, screens) is told to run the triad:ui-debug skill: load the UI in a browser at desktop and phone widths, read the console, look at screenshots and fix what the change broke. A coder's reply must report it in a ui: line or is sent back once.",
       "default": true
     },
     "lean": {

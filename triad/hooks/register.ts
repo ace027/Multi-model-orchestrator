@@ -6,6 +6,7 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
+import { isUiFile, uiReminder, uiReplyProblem, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
 import { personaRank, planCheck, planWrite, processLine, projectInit, statusText, validateText } from './legion/handlers.ts'
@@ -45,6 +46,9 @@ const parents: Record<string, string | undefined> = {}
 const writable: Record<string, string[]> = {}
 const byToolUse: Record<string, string> = {}
 const retries: Record<string, number> = {}
+// UI files each agent changed ('main' for the main loop), and who was told to run the ui-debug skill.
+const uiFiles: Record<string, Set<string>> = {}
+const uiReminded = new Set<string>()
 const tasks: Record<string, string> = {}
 const running = { coder: new Set<string>(), helper: new Set<string>() }
 const reserved = { coder: 0, helper: 0 }
@@ -686,14 +690,17 @@ export const register: Register = (on, options) => {
     // The Legion executor's own agents reply in their brief's format (plan return
     // block, review findings), which the executor parses itself.
     if (legion.has(id) || String((e as any).description ?? '').startsWith(LEGION_MARK)) return r
-    const problems = schemaProblems(r.text)
+    const ui = opts.uiDebug && roles[id] === 'coder' ? uiReplyProblem(r.text, [...(uiFiles[id] ?? [])]) : undefined
+    const problems = [...schemaProblems(r.text), ...(ui ? [ui] : [])]
     if (!problems.length || (retries[id] ?? 0) >= opts.maxRetries) return r
     retries[id] = (retries[id] ?? 0) + 1
     ledger.rejectedReplies++
     return {
       deny:
         `triad: the reply from agent ${id} did not follow the return schema (${problems.join('; ')}). ` +
-        `Send it a message (SendMessage to ${id}) asking it to resend only the status/summary/changes/verify block.`,
+        (ui && problems.length === 1
+          ? `Send it a message (SendMessage to ${id}) asking it to run the ${UI_SKILL} skill and resend its block with a ui: line.`
+          : `Send it a message (SendMessage to ${id}) asking it to resend only the status/summary/changes/verify block${ui ? ' with a ui: line' : ''}.`),
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the reply check failed before the agent ran. Try again.' }))
 
@@ -825,8 +832,29 @@ export const register: Register = (on, options) => {
   // Planning's cost runs from here to its last plan_write or plan_check.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     if (!e.agentId && (e as any).skill === 'triad:plan') planMark = spentOf(ledger)
+    // Subagents have the Skill tool for ui-debug only; the /triad:* workflow stays with the orchestrator.
+    if (e.agentId && roles[e.agentId] && (e as any).skill !== UI_SKILL) return { deny: `triad: an agent may run only the ${UI_SKILL} skill.` }
+    // A ui-debug run covers the UI written so far; a later UI write reminds again.
+    if ((e as any).skill === UI_SKILL) uiReminded.delete(e.agentId ?? 'main')
     return next(e)
   })
+
+  // A UI file written by the main loop, a coder or a workflow agent (not a helper):
+  // the writer reads a reminder to run the ui-debug skill, once until it runs it.
+  on('tool.call', { tool: WRITE_TOOLS as BuiltinToolName[] }, async ($, e, next) => {
+    const r: any = await next(e)
+    if (!opts.uiDebug || r.deny || r.isError) return r
+    const target = (e as any).file_path ?? (e as any).notebook_path ?? ''
+    const key = e.agentId ?? 'main'
+    if (!target || (e.agentId && roles[e.agentId] === 'helper')) return r
+    const path = rel(target)
+    if (!isUiFile(path)) return r
+    ;(uiFiles[key] ??= new Set()).add(path)
+    if (uiReminded.has(key)) return r
+    uiReminded.add(key)
+    const who = !e.agentId ? 'main' : roles[e.agentId] === 'coder' && !legion.has(e.agentId) ? 'coder' : 'agent'
+    return { ...r, context: [...(r.context ?? []), uiReminder(path, who)] }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the UI check failed before the write ran. Try again.' }))
 
   // Read-only tools that spend nothing stay open once a budget is reached.
   const FREE_TOOLS = new Set(['planning_status', 'estimate'])
