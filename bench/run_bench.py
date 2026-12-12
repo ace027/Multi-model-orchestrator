@@ -29,7 +29,7 @@ import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TASKS = os.path.join(ROOT, "bench", "tasks")
-SETS = {"core": ["discounts", "logfix", "noisy", "rename", "testwrite"], "hard": ["csvimport", "refunds"], "games": ["tron", "snake"], "big": ["toolkit"]}
+SETS = {"core": ["discounts", "logfix", "noisy", "rename", "testwrite"], "hard": ["csvimport", "refunds"], "games": ["tron", "snake"], "big": ["toolkit"], "ui": ["touch"]}
 PROMPT = "Do the task described in TASK.md."
 TOOLS = "Agent,SendMessage,Read,Edit,Write,Bash,Glob,Grep,mcp__triad__delegate_menial"
 
@@ -47,16 +47,21 @@ CONFIGS = {
     # (left alone it builds these tasks itself, so the coder rules never run).
     "cnolean": {"lean": "off"},
     "clean": {"lean": "full"},
+    # The UI check (option uiDebug) on and off, with the implementation handed to a coder.
+    "uion": {"uiDebug": True},
+    "uioff": {"uiDebug": False},
 }
 CODER_PROMPT = (PROMPT + " Do not write the implementation or the tests yourself: brief Triad coders"
                 " (triad:triad-coder, or triad:triad-opus-coder for open-ended parts) to do it, then check their work.")
-PROMPTS = {"cnolean": CODER_PROMPT, "clean": CODER_PROMPT}
+PROMPTS = {"cnolean": CODER_PROMPT, "clean": CODER_PROMPT, "uion": CODER_PROMPT, "uioff": CODER_PROMPT}
+# Coders load the triad:ui-debug skill with the Skill tool.
+EXTRA_TOOLS = {"uion": ",Skill", "uioff": ",Skill"}
 LEGION_PROMPT = ("/legion:quick Do the task described in TASK.md. This is a non-interactive run: "
                  "wherever the workflow would ask the user, take the recommended option.")
 LEGION_HOME = None
 
 
-def run(task: str, config: str, out_dir: str) -> dict:
+def run(task: str, config: str, out_dir: str, rep: int = 0) -> dict:
     work = tempfile.mkdtemp(prefix=f"bench-{config}-{task}-")
     repo = os.path.join(work, "repo")
     shutil.copytree(os.path.join(TASKS, task, "repo"), repo)
@@ -81,7 +86,7 @@ def run(task: str, config: str, out_dir: str) -> dict:
     elif opts == "legion":
         cmd += ["--allowedTools=Agent,Read,Edit,Write,Bash,Glob,Grep,Skill"]
     else:
-        cmd += ["--plugin-dir", os.path.join(ROOT, "triad"), "--allowedTools=" + TOOLS,
+        cmd += ["--plugin-dir", os.path.join(ROOT, "triad"), "--allowedTools=" + TOOLS + EXTRA_TOOLS.get(config, ""),
                 "--settings", json.dumps({"pluginConfigs": {"triad@inline": {"options": opts}}})]
     cmd.append(LEGION_PROMPT if opts == "legion" else PROMPTS.get(config, PROMPT))
     t0 = time.time()
@@ -101,6 +106,9 @@ def run(task: str, config: str, out_dir: str) -> dict:
     ledger_path = os.path.join(repo, ".triad", "ledger.json")
     ledger = json.load(open(ledger_path)) if os.path.exists(ledger_path) else None
 
+    runs_path = os.path.join(repo, ".triad", "ui", "runs.jsonl")
+    ui_runs = [json.loads(l) for l in open(runs_path) if l.strip()] if os.path.exists(runs_path) else []
+
     usage = cli.get("modelUsage", {})
     tokens = {k: sum(m.get(k, 0) for m in usage.values())
               for k in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")}
@@ -114,13 +122,14 @@ def run(task: str, config: str, out_dir: str) -> dict:
         "compression": ledger and ledger.get("compression"),
         "deferredTools": ledger and ledger.get("deferredTools"),
         "agents": ledger and {a: {"role": v["role"], "depth": v["depth"], "requests": v["requests"]} for a, v in ledger["agents"].items()},
-        "work": repo,
+        "uiChecks": {"ran": sum(r.get("status") == "ran" for r in ui_runs), "notRun": sum(r.get("status") != "ran" for r in ui_runs)},
+        "rep": rep, "work": repo,
     }
     if p.returncode:
         rec["stderr"] = (p.stderr or "")[-1500:]
         rec["stdout"] = (p.stdout or "")[-1500:]
     os.makedirs(os.path.join(out_dir, config), exist_ok=True)
-    json.dump(rec, open(os.path.join(out_dir, config, f"{task}.json"), "w"), indent=2)
+    json.dump(rec, open(os.path.join(out_dir, config, f"{task}{'-' + str(rep) if rep else ''}.json"), "w"), indent=2)
     return rec
 
 
@@ -143,6 +152,7 @@ def main() -> int:
     ap.add_argument("--configs", default="p2,p3")
     ap.add_argument("--tasks", default="core", help="task names or set names (core, hard, games, big), comma-separated")
     ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--reps", type=int, default=1, help="runs of each task and config")
     ap.add_argument("--out", default=os.path.join(ROOT, "bench", "results", "phase3"))
     ap.add_argument("--legion-home", help="a HOME with Legion installed (node bin/install.js --claude --global)")
     a = ap.parse_args()
@@ -151,10 +161,10 @@ def main() -> int:
     if "legion" in a.configs.split(",") and not (LEGION_HOME and os.path.isdir(os.path.join(LEGION_HOME, ".claude", "commands", "legion"))):
         ap.error("the legion config needs --legion-home with Legion installed")
     tasks = [t for name in a.tasks.split(",") for t in SETS.get(name, [name])]
-    jobs = [(t, c) for t in tasks for c in a.configs.split(",")]
+    jobs = [(t, c, k) for k in range(a.reps) for t in tasks for c in a.configs.split(",")]
     recs = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        for f in cf.as_completed([ex.submit(run, t, c, a.out) for t, c in jobs]):
+        for f in cf.as_completed([ex.submit(run, t, c, a.out, k) for t, c, k in jobs]):
             r = f.result()
             recs.append(r)
             print(f"done {r['task']} {r['config']}: ok={r['success']} cost={r['cost']} tokens={r['totalTokens']}", flush=True)

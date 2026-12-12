@@ -6,7 +6,7 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
-import { isUiFile, uiChanged, uiFilesInReply, uiListed, uiReminder, uiReplyProblem, uiRunsSince, UI_CHECKER, UI_RUNS, UI_SKILL } from './ui.ts'
+import { isUiFile, uiChanged, uiFilesInReply, uiListed, uiReminder, uiReplyProblem, uiRunsSince, UI_BRIEF, UI_CHECKER, UI_RUNS, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
 import { personaRank, planCheck, planWrite, processLine, projectInit, statusText, validateText } from './legion/handlers.ts'
@@ -624,8 +624,9 @@ export const register: Register = (on, options) => {
     let r
     try {
       // The orchestrator's own coder briefs get the lean rules here; workflow briefs got them in agentsOf.
-      const lean = role === 'coder' && opts.lean !== 'off' && !e.description.startsWith(LEGION_MARK)
-      r = await next({ ...e, ...(lean ? { prompt: `${e.prompt}\n\n${leanBrief(opts.lean)}` } : {}), model: opts.allOpus ? 'opus' : modelFor[e.description] ?? modelOfType(type) ?? MODEL_FOR[role], background: false })
+      const own = role === 'coder' && !e.description.startsWith(LEGION_MARK)
+      const extra = [own && opts.lean !== 'off' ? leanBrief(opts.lean) : '', own && opts.uiDebug ? UI_BRIEF : ''].filter(Boolean)
+      r = await next({ ...e, ...(extra.length ? { prompt: [e.prompt, ...extra].join('\n\n') } : {}), model: opts.allOpus ? 'opus' : modelFor[e.description] ?? modelOfType(type) ?? MODEL_FOR[role], background: false })
     } finally {
       reserved[role]--
     }

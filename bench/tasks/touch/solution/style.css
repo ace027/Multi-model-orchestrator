@@ -1,0 +1,10 @@
+body { margin: 0; background: #000; color: #ddd; font: 16px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; }
+header { margin: 12px 0 8px; }
+canvas { display: block; }
+#message { margin: 10px 0; min-height: 1.4em; }
+canvas { max-width: calc(100vw - 16px); height: auto; }
+#controls { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
+.pad { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(2, 48px); gap: 4px; }
+.pad [data-dir=up] { grid-column: 2; } .pad [data-dir=left] { grid-column: 1; grid-row: 2; }
+.pad [data-dir=down] { grid-column: 2; grid-row: 2; } .pad [data-dir=right] { grid-column: 3; grid-row: 2; }
+#controls button { min-width: 48px; min-height: 48px; font-size: 18px; touch-action: manipulation; }

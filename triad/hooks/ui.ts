@@ -81,3 +81,11 @@ export function uiListed(lsFilesZ: string, limit = 500): string[] {
 export function uiChanged(before: Map<string, string>, after: Map<string, string>): string[] {
   return [...after].filter(([p, sig]) => before.get(p) !== sig).map(([p]) => p)
 }
+
+// Added to the orchestrator's coder briefs while uiDebug is on (the agent files carry no UI rule,
+// so with the option off coders are not asked to check anything).
+export const UI_BRIEF = [
+  '## UI check',
+  'When you change UI (markup, styles, components, screens), however you edit it, load the `' + UI_SKILL + '` skill (Skill tool) and run its checker before you reply; it brings its own browser, so do not assume none is available.',
+  'Then end your reply block with a line `ui: <what the checker found>`, or `ui: not run: <the reason the checker gave>`.',
+].join('\n')

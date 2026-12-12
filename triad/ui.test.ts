@@ -4,7 +4,7 @@ import { schemaProblems } from './hooks/policy.ts'
 
 const REPLY = 'status: done\nsummary: added the form\nchanges:\n- src/components/Form.tsx | added | form\nverify: npm test => 3 passed'
 
-function world(on: any) {
+function world(on: any, prompts: string[] = []) {
   mock.store(on)
   on('session.start', () => ({ cwd: '/repo' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -12,7 +12,7 @@ function world(on: any) {
   on('command.register', (_$: any, e: any) => ({ value: { command: e.name } }))
   on('fs.write', () => ({ value: undefined }))
   let n = 0
-  on('agent.spawn', (_$: any, e: any) => ({ model: e.model, agentId: `agent${++n}` }))
+  on('agent.spawn', (_$: any, e: any) => { prompts.push(e.prompt); return { model: e.model, agentId: `agent${++n}` } })
 }
 const start = ($: any) => $.session.start({ cwd: '/repo', surface: null, isInteractive: false })
 const write = ($: any, path: string, agentId?: string) => $.tool.call({ tool: 'Write', file_path: `/repo/${path}`, content: 'x', agentId } as any)
@@ -174,6 +174,24 @@ describe('UI hooks', () => {
     on('tool.call', () => ({ result: 'ok', text: 'ok' }) as any)
     await start($)
     expect(reminded(await $.tool.call({ tool: 'Bash', command: 'x' } as any))).toBe(false)
+  })
+
+  test('coder briefs carry the UI check only while uiDebug is on', async ($, on) => {
+    const prompts: string[] = []
+    world(on, prompts)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'build the form', description: 'c' })
+    expect(prompts.at(-1)).toMatch(/## UI check[\s\S]*ui: <what the checker found>/)
+    await $.agent.spawn({ subagentType: 'triad:triad-helper', prompt: 'list files', description: 'h' })
+    expect(prompts.at(-1)).not.toMatch(/UI check/)
+  })
+
+  test('uiDebug off: coder briefs carry no UI check', { options: { uiDebug: false } }, async ($, on) => {
+    const prompts: string[] = []
+    world(on, prompts)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'build the form', description: 'c' })
+    expect(prompts.at(-1)).not.toMatch(/UI check|ui-debug/)
   })
 
   test('a coder may run only the ui-debug skill', async ($, on) => {

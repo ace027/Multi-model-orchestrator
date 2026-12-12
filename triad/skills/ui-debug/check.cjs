@@ -126,6 +126,7 @@ function inspect() {
   const lum = rgb => { const m = rgb.match(/[\d.]+/g); if (!m || m.length < 3) return null; const [r, g, b] = m.slice(0, 3).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return { l: 0.2126 * r + 0.7152 * g + 0.0722 * b, a: m.length > 3 ? +m[3] : 1 } }
   const bgOf = el => { for (let e = el; e; e = e.parentElement) { const c = lum(getComputedStyle(e).backgroundColor); if (c && c.a > 0.5) return c.l } return 1 }
   const out = { overflowX: [], offscreen: [], overlaps: [], clipped: [], brokenImages: [], unnamed: [], noAlt: [], unlabeled: [], lowContrast: [] }
+  if (navigator.maxTouchPoints > 0 && vw > screen.width + 1) out.overflowX.push(`no mobile viewport: the page lays out at ${vw}px on a ${screen.width}px phone and is zoomed out (add <meta name="viewport" content="width=device-width, initial-scale=1">)`)
   if (document.documentElement.scrollWidth > vw + 1) out.overflowX.push(`page is ${document.documentElement.scrollWidth}px wide in a ${vw}px viewport`)
   const controls = [...document.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[tabindex]:not([tabindex="-1"])')].filter(visible)
   for (const el of controls) {
@@ -178,7 +179,8 @@ async function main() {
   const steps = args.steps ? JSON.parse(fs.readFileSync(path.resolve(cwd, args.steps), 'utf8')) : {}
   fs.mkdirSync(out, { recursive: true })
   for (const route of routes) for (const width of widths) {
-    const page = await browser.newPage({ viewport: { width, height: HEIGHT[width] || Math.round(width * 0.75) } })
+    // Widths under 800 are a phone: touch, and the mobile viewport (a page without a viewport meta tag lays out at 980px).
+    const page = await browser.newPage({ viewport: { width, height: HEIGHT[width] || Math.round(width * 0.75) }, ...(width < 800 ? { isMobile: true, hasTouch: true } : {}) })
     const consoleErrors = [], pageErrors = [], failedRequests = []
     page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') consoleErrors.push(`${m.type()}: ${m.text().slice(0, 200)}`) })
     page.on('pageerror', e => pageErrors.push(String(e.message).slice(0, 200)))
