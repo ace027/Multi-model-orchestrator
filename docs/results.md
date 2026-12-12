@@ -438,3 +438,14 @@ Findings:
 - **Cheaper and faster than Opus alone:** 32% less money ($0.72 against $1.05) and 2.5 times faster (118 s against 298 s), with the same full marks. Opus spent $0.23 instead of $1.05; two thirds of the bill moved to Sonnet.
 - Forcing coders through the prompt cost a little more than letting Triad decide ($0.86), for the same split.
 - One run each, total spend $2.63.
+
+## UI debug, live (1.2.0)
+
+One task on the Snake solution: add four on-screen arrow buttons, a Pause/Resume button and a localStorage Best score. The orchestrator (Opus) was told to brief a `triad:triad-coder` and check its work. The original page is 435px wide in a 390px viewport (a fixed 480px canvas).
+
+| Run | Cost | Time | Coder ran the checker | Coder's `ui:` line |
+|---|---|---|---|---|
+| Before the fix in 75dc2a2 | $0.28 | 47 s | No: it edited through a Python script in Bash, so no write hook fired | `ui: not run: no browser available` (false: Chromium and Playwright were installed); accepted |
+| After | $0.20 | 49 s | Yes, on its own: loaded the skill, ran `check.cjs` with click/press steps at 1280 and 390, read the 390 screenshot | `ui: /index.html at 1280 and 390 => 0 fixed, 0 open; ...`, backed by a `ran` line in `runs.jsonl` |
+
+The fix takes UI files from the coder's `changes:` list as well as Write/Edit, accepts `ui: not run` only when the checker was tried, names the checker's path, and tells coders the checker brings its own browser. In both runs the coder made the canvas shrink to fit, so the phone overflow was fixed while writing the code rather than found by the check; a rerun of the checker at 1280, 390 and 320 found no issues. The send-back path was not exercised live (the coder complied without it); it is covered by tests.
