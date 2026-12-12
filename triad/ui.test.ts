@@ -168,6 +168,55 @@ describe('UI hooks', () => {
     expect(cr.context.join('\n')).toMatch(/add a "ui:" line/)
   })
 
+  test('a checker run seen in Bash output counts, even when the log is deleted; an edit and a check in one command pass', async ($, on) => {
+    world(on)
+    const tree: Record<string, string> = {}
+    on('process.run', () => ({ value: { exitCode: 0, stdout: Object.keys(tree).join('\0') + '\0', stderr: '' } }))
+    on('fs.stat', (_$: any, e: any) => { const sig = tree[e.path.replace('/repo/', '')]; if (!sig) throw new Error('ENOENT'); const [m, z] = sig.split(':'); return { value: { kind: 'file', mtimeMs: Number(m), size: Number(z), isLink: false } } })
+    on('fs.read', () => { throw new Error('ENOENT') }) // no runs.jsonl: the coder deleted .triad/
+    let now = 1_000
+    on('clock.now', () => ({ value: now }))
+    let out = 'ok', effect = () => {}
+    on('tool.call', { tool: 'Bash' }, () => { effect(); now += 10; return { result: out, text: out } as any })
+    on('tool.call', { tool: 'Agent' }, () => ({ result: 'x', text: REPLY + '\nui: / at 1280 and 390 => 1 fixed, 0 open\nagentId: agent1' }) as any)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'restyle', description: 'c' })
+    const bash = (command: string) => $.tool.call({ tool: 'Bash', command, agentId: 'agent1' } as any)
+    const reply = () => $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any) as any
+    // The edit, then a check in the same command.
+    now = 2_000
+    effect = () => { tree['index.html'] = '2:40' }
+    out = 'ui-check: 2 page loads (/ at 1280, 390 px), 0 issue(s)'
+    await bash('sed -i s/a/b/ index.html && node /p/skills/ui-debug/check.cjs --static .')
+    expect((await reply()).deny).toBeUndefined()
+  })
+
+  test('a later Bash edit after the checker ran sends the reply back', async ($, on) => {
+    world(on)
+    const tree: Record<string, string> = {}
+    on('process.run', () => ({ value: { exitCode: 0, stdout: Object.keys(tree).join('\0') + '\0', stderr: '' } }))
+    on('fs.stat', (_$: any, e: any) => { const sig = tree[e.path.replace('/repo/', '')]; if (!sig) throw new Error('ENOENT'); const [m, z] = sig.split(':'); return { value: { kind: 'file', mtimeMs: Number(m), size: Number(z), isLink: false } } })
+    on('fs.read', () => { throw new Error('ENOENT') })
+    let now = 1_000
+    on('clock.now', () => ({ value: now }))
+    let out = 'ok', effect = () => {}
+    on('tool.call', { tool: 'Bash' }, () => { effect(); now += 10; return { result: out, text: out } as any })
+    on('tool.call', { tool: 'Agent' }, () => ({ result: 'x', text: REPLY + '\nui: / at 1280 and 390 => 0 open\nagentId: agent1' }) as any)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'restyle', description: 'c' })
+    const bash = (command: string) => $.tool.call({ tool: 'Bash', command, agentId: 'agent1' } as any)
+    out = 'ui-check: 2 page loads (/ at 1280, 390 px), 0 issue(s)'
+    await bash('node /p/skills/ui-debug/check.cjs --static .')
+    now = 3_000
+    out = 'ok'
+    effect = () => { tree['style.css'] = '3:10' }
+    await bash('sed -i s/a/b/ style.css')
+    const r: any = await $.tool.call({ tool: 'Agent', prompt: 'a', description: 'c', subagent_type: 'triad:triad-coder' } as any)
+    expect(String(r.deny)).toMatch(/has not loaded the app since your last change/)
+  })
+
   test('outside a git repository, Bash calls are left alone', async ($, on) => {
     world(on)
     on('process.run', () => ({ value: { exitCode: 128, stdout: '', stderr: 'not a git repository' } }))

@@ -1,0 +1,71 @@
+{
+  "task": "touch",
+  "config": "uioff",
+  "options": {
+    "uiDebug": false
+  },
+  "seconds": 50,
+  "exit": 0,
+  "success": false,
+  "linesAdded": 41,
+  "linesRemoved": 5,
+  "check": "score 9/15 func 6/6 phone 2/8 clean 1/1 engine pass failed=['phone:390: lays out at device width, no horizontal scroll', 'phone:390: canvas fits', 'phone:390: controls on screen', 'phone:320: lays out at device width, no horizontal scroll', 'phone:320: canvas fits', 'phone:320: controls on screen']",
+  "score": [
+    9.0,
+    15.0
+  ],
+  "cost": 0.298689,
+  "turns": 2,
+  "tokens": {
+    "inputTokens": 40,
+    "outputTokens": 5842,
+    "cacheReadInputTokens": 272462,
+    "cacheCreationInputTokens": 43486
+  },
+  "totalTokens": 321830,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 22,
+      "outputTokens": 2377,
+      "cacheReadInputTokens": 164638,
+      "cacheCreationInputTokens": 25580,
+      "costUSD": 0.20845560000000002
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 18,
+      "outputTokens": 3465,
+      "cacheReadInputTokens": 107824,
+      "cacheCreationInputTokens": 17906,
+      "costUSD": 0.09023339999999999
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 9
+    },
+    "adbf2950707d81d3f": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 8
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "rep": 0,
+  "work": "/tmp/bench-uioff-touch-0xqfzaz8/repo"
+}

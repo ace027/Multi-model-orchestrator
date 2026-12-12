@@ -1,0 +1,71 @@
+{
+  "task": "touch",
+  "config": "uion",
+  "options": {
+    "uiDebug": true
+  },
+  "seconds": 77,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 38,
+  "linesRemoved": 6,
+  "check": "score 15/15 func 6/6 phone 8/8 clean 1/1 engine pass failed=[]",
+  "score": [
+    15.0,
+    15.0
+  ],
+  "cost": 0.340461,
+  "turns": 2,
+  "tokens": {
+    "inputTokens": 60,
+    "outputTokens": 9056,
+    "cacheReadInputTokens": 468154,
+    "cacheCreationInputTokens": 37466
+  },
+  "totalTokens": 514736,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 30,
+      "outputTokens": 3663,
+      "cacheReadInputTokens": 240881,
+      "cacheCreationInputTokens": 19409,
+      "costUSD": 0.21860120000000002
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 30,
+      "outputTokens": 5393,
+      "cacheReadInputTokens": 227273,
+      "cacheCreationInputTokens": 18057,
+      "costUSD": 0.12185980000000002
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 12
+    },
+    "af5546f7611aab252": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 12
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "rep": 2,
+  "work": "/tmp/bench-uion-touch-ikm8emrp/repo"
+}

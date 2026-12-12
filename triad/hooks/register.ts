@@ -52,6 +52,9 @@ const uiWriteAt: Record<string, number> = {}
 const uiStartAt: Record<string, number> = {}
 // When each UI path was last written with Write/Edit, so a Bash call running at the same time is not blamed for it.
 const uiToolWriteAt: Record<string, number> = {}
+// When each agent's Bash output last showed the checker loading the app, or trying to (it may delete .triad/ afterwards).
+const uiCheckRanAt: Record<string, number> = {}
+const uiCheckTriedAt: Record<string, number> = {}
 const uiReminded = new Set<string>()
 const tasks: Record<string, string> = {}
 const running = { coder: new Set<string>(), helper: new Set<string>() }
@@ -227,10 +230,10 @@ async function nowMs($: any): Promise<number> {
 
 // UI files changed by the main loop, a coder or a workflow agent (not a helper): recorded for
 // the reply check, and the writer reads a reminder to run the ui-debug skill, once until it runs it.
-async function noteUi($: any, agentId: string | undefined, paths: string[]): Promise<string | undefined> {
+async function noteUi($: any, agentId: string | undefined, paths: string[], at?: number): Promise<string | undefined> {
   const key = agentId ?? 'main'
   for (const p of paths) (uiFiles[key] ??= new Set()).add(p)
-  uiWriteAt[key] = await nowMs($)
+  uiWriteAt[key] = at ?? (await nowMs($))
   if (uiReminded.has(key)) return undefined
   uiReminded.add(key)
   const who = !agentId ? 'main' : roles[agentId] === 'coder' && !legion.has(agentId) ? 'coder' : 'agent'
@@ -337,6 +340,7 @@ async function cancelWait($: any, agentId: string) {
   await $.fs.write(w.marker, 'cancelled')
 }
 
+const UI_CHECKER_RE = /check\.cjs\b/
 const rel = (path: string) => (path.startsWith(cwd + '/') ? path.slice(cwd.length + 1) : path)
 
 function ioOf($: any, root = cwd): Io {
@@ -727,7 +731,10 @@ export const register: Register = (on, options) => {
     const changedUi = opts.uiDebug && roles[id] === 'coder' ? [...new Set([...(uiFiles[id] ?? []), ...uiFilesInReply(r.text).map(rel)])] : []
     const log = changedUi.length ? await ioOf($).read(UI_RUNS) : undefined
     const since = uiStartAt[id] ?? 0
-    const runs = changedUi.length ? { ran: uiRunsSince(log, uiWriteAt[id] ?? since).ran, tried: uiRunsSince(log, since).tried } : undefined
+    const wrote = uiWriteAt[id] ?? since
+    const runs = changedUi.length
+      ? { ran: uiRunsSince(log, wrote).ran || (uiCheckRanAt[id] ?? -1) >= wrote, tried: uiRunsSince(log, since).tried || (uiCheckTriedAt[id] ?? -1) >= since }
+      : undefined
     const ui = uiReplyProblem(r.text, changedUi, runs, `${$.plugin.root}/${UI_CHECKER}`)
     const problems = [...schemaProblems(r.text), ...(ui ? [ui] : [])]
     if (!problems.length || (retries[id] ?? 0) >= opts.maxRetries) return r
@@ -896,11 +903,22 @@ export const register: Register = (on, options) => {
     const t0 = await nowMs($)
     const before = await uiSnapshot($).catch(() => undefined)
     const r: any = await next(e)
-    if (!before || r.deny) return r
+    if (r.deny) return r
+    // A checker run in this command, seen in its output.
+    const key = e.agentId ?? 'main'
+    const out = typeof r.text === 'string' ? r.text : ''
+    const checked = UI_CHECKER_RE.test(String((e as any).command ?? '')) && /ui-check: \d+ page loads/.test(out)
+    if (checked || (UI_CHECKER_RE.test(String((e as any).command ?? '')) && /ui-check: not run/.test(out))) {
+      const now = await nowMs($)
+      uiCheckTriedAt[key] = now
+      if (checked) uiCheckRanAt[key] = now
+    }
+    if (!before) return r
     const after = await uiSnapshot($).catch(() => undefined)
     const changed = after ? uiChanged(before, after).filter(p => !((uiToolWriteAt[p] ?? -1) >= t0)) : []
     if (!changed.length) return r
-    const note = await noteUi($, e.agentId, changed)
+    // An edit and a check in one command (sed ... && node check.cjs): the edit came first.
+    const note = await noteUi($, e.agentId, changed, checked ? t0 : undefined)
     return note ? { ...r, context: [...(r.context ?? []), note] } : r
   }).catch(($, e, next) => next(e))
 

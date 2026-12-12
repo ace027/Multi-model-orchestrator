@@ -88,4 +88,5 @@ export const UI_BRIEF = [
   '## UI check',
   'When you change UI (markup, styles, components, screens), however you edit it, load the `' + UI_SKILL + '` skill (Skill tool) and run its checker before you reply; it brings its own browser, so do not assume none is available.',
   'Then end your reply block with a line `ui: <what the checker found>`, or `ui: not run: <the reason the checker gave>`.',
+  'Leave `.triad/` in place: it is Triad\'s working folder (git ignores it) and holds the check\'s log.',
 ].join('\n')
