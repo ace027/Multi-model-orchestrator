@@ -4,6 +4,7 @@
 // hooks read. Usage:
 //   node check.cjs [--url URL | --start "CMD" --url URL | --static DIR] [--routes /,/a]
 //                  [--widths 1280,390] [--steps steps.json] [--out .triad/ui/NAME] [--no-install]
+//   node check.cjs --reason "<why this UI cannot be loaded here>"   (records a not-run)
 // steps.json: { "/route": [ {"click": "sel"}, {"fill": ["sel", "text"]}, {"press": "Tab"},
 //               {"wait": 300}, {"goto": "/other"} ] }; a screenshot follows every step.
 // Exit 0: the check ran (read report.json for issues). Exit 2: it could not run (reason in the report).
@@ -153,8 +154,9 @@ function inspect() {
 }
 
 async function main() {
-  if (args.help) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 9).join('\n')); return }
+  if (args.help) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 10).join('\n')); return }
   const report = { version: VERSION, status: 'not-run', routes, widths, pages: [] }
+  if (args.reason) { report.reason = `not loadable here: ${args.reason}`; return finish(report, 2) }
   const { pw, cache, error, installed } = loadPlaywright()
   if (!pw) { report.reason = `Playwright is not available${error ? ` (${error})` : ''}`; return finish(report, 2) }
   let child, server, base = args.url

@@ -6,7 +6,7 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
-import { isUiFile, uiCheckedSince, uiReminder, uiReplyProblem, UI_RUNS, UI_SKILL } from './ui.ts'
+import { isUiFile, uiFilesInReply, uiReminder, uiReplyProblem, uiRunsSince, UI_CHECKER, UI_RUNS, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
 import { personaRank, planCheck, planWrite, processLine, projectInit, statusText, validateText } from './legion/handlers.ts'
@@ -49,6 +49,7 @@ const retries: Record<string, number> = {}
 // UI files each agent changed ('main' for the main loop), and who was told to run the ui-debug skill.
 const uiFiles: Record<string, Set<string>> = {}
 const uiWriteAt: Record<string, number> = {}
+const uiStartAt: Record<string, number> = {}
 const uiReminded = new Set<string>()
 const tasks: Record<string, string> = {}
 const running = { coder: new Set<string>(), helper: new Set<string>() }
@@ -610,7 +611,7 @@ export const register: Register = (on, options) => {
         written[id] = new Set()
       }
       tasks[id] = e.prompt
-      if (role === 'coder') startedAt[id] = await nowMs($)
+      if (role === 'coder') startedAt[id] = uiStartAt[id] = await nowMs($)
       if (e.description.startsWith(LEGION_MARK)) legion.add(id)
       ensureAgent(ledger, id, { role, type, parent: parent ?? 'main', depth, status: 'running' })
       await publish($)
@@ -691,9 +692,12 @@ export const register: Register = (on, options) => {
     // The Legion executor's own agents reply in their brief's format (plan return
     // block, review findings), which the executor parses itself.
     if (legion.has(id) || String((e as any).description ?? '').startsWith(LEGION_MARK)) return r
-    const changedUi = opts.uiDebug && roles[id] === 'coder' ? [...(uiFiles[id] ?? [])] : []
-    const checked = changedUi.length ? uiCheckedSince(await ioOf($).read(UI_RUNS), uiWriteAt[id] ?? 0) : true
-    const ui = uiReplyProblem(r.text, changedUi, checked)
+    // UI files a coder wrote with Write/Edit, plus those its changes: list names (edits made through Bash).
+    const changedUi = opts.uiDebug && roles[id] === 'coder' ? [...new Set([...(uiFiles[id] ?? []), ...uiFilesInReply(r.text).map(rel)])] : []
+    const log = changedUi.length ? await ioOf($).read(UI_RUNS) : undefined
+    const since = uiStartAt[id] ?? 0
+    const runs = changedUi.length ? { ran: uiRunsSince(log, uiWriteAt[id] ?? since).ran, tried: uiRunsSince(log, since).tried } : undefined
+    const ui = uiReplyProblem(r.text, changedUi, runs, `${$.plugin.root}/${UI_CHECKER}`)
     const problems = [...schemaProblems(r.text), ...(ui ? [ui] : [])]
     if (!problems.length || (retries[id] ?? 0) >= opts.maxRetries) return r
     retries[id] = (retries[id] ?? 0) + 1
@@ -702,7 +706,7 @@ export const register: Register = (on, options) => {
       deny:
         `triad: the reply from agent ${id} did not follow the return schema (${problems.join('; ')}). ` +
         (ui && problems.length === 1
-          ? `Send it a message (SendMessage to ${id}) asking it to run the ${UI_SKILL} skill and resend its block with a ui: line.`
+          ? `Send it a message (SendMessage to ${id}) passing this on: it should run the ${UI_SKILL} checker as described, fix what it finds, and resend its block with the ui: line.`
           : `Send it a message (SendMessage to ${id}) asking it to resend only the status/summary/changes/verify block${ui ? ' with a ui: line' : ''}.`),
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the reply check failed before the agent ran. Try again.' }))
@@ -857,7 +861,7 @@ export const register: Register = (on, options) => {
     if (uiReminded.has(key)) return r
     uiReminded.add(key)
     const who = !e.agentId ? 'main' : roles[e.agentId] === 'coder' && !legion.has(e.agentId) ? 'coder' : 'agent'
-    return { ...r, context: [...(r.context ?? []), uiReminder(path, who)] }
+    return { ...r, context: [...(r.context ?? []), uiReminder(path, who, `${$.plugin.root}/${UI_CHECKER}`)] }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the UI check failed before the write ran. Try again.' }))
 
   // Read-only tools that spend nothing stay open once a budget is reached.

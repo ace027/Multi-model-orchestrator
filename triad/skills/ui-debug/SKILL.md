@@ -6,7 +6,7 @@ description: Check a UI change in a real browser before calling it done. Run aft
 
 Check the UI you just changed the way a user would meet it, fix what your change broke, and report what you checked. Spend at most about 3 fix rounds or 10 minutes; then report what is still open.
 
-The checker is `check.cjs` in this skill's base directory (the path shown above as "Base directory for this skill"). Below, `CHECK` stands for `node <that directory>/check.cjs`. It drives Chromium with Playwright: the project's own copy if it has one, else a global one, else one it installs once into `~/.cache/triad/ui` (never into the project). Every run is logged in `.triad/ui/runs.jsonl`, and Triad's hooks read that log: a coder's `ui:` line that reports a check counts only if the checker ran after the coder's last UI change.
+The checker is `check.cjs` in this skill's base directory (the path shown above as "Base directory for this skill"). Below, `CHECK` stands for `node <that directory>/check.cjs`. It drives Chromium with Playwright: the project's own copy if it has one, else a global one, else one it installs once into `~/.cache/triad/ui` (never into the project). Every run is logged in `.triad/ui/runs.jsonl`, and Triad's hooks read that log: a coder's `ui:` line that reports a check counts only if the checker loaded the app after the coder's last UI change, and `ui: not run` counts only if the checker was tried.
 
 ## 1. Scope
 
@@ -31,7 +31,7 @@ Put the steps file under `.triad/ui/`. Steps should click the new or changed con
 
 For each route and width the checker records console errors and warnings, page errors, failed requests, the page wider than the viewport, controls off screen or covered, clipped text, broken images, unnamed controls, images without `alt`, unlabeled fields and low-contrast text. It prints a summary, writes `<out>/report.json`, and saves screenshots as `<out>/<route>-<width>.png`. Exit 2 means it could not run; the summary says why.
 
-A native or desktop UI (iOS, Android, Electron, a TUI) that the checker cannot load: build it, run its UI or snapshot tests if it has them, and report `ui: not run: <reason>` with what you checked instead.
+A native or desktop UI (iOS, Android, Electron, a TUI) that the checker cannot load: record that with `CHECK --reason "<why>"`, build it, run its UI or snapshot tests if it has them, and report `ui: not run: <reason>` with what you checked instead. Triad accepts a `not run` line only when the checker was tried (a run that failed, or `--reason`), so try it before saying it cannot run.
 
 ## 3. Look
 
