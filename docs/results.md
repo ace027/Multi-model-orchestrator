@@ -449,3 +449,17 @@ One task on the Snake solution: add four on-screen arrow buttons, a Pause/Resume
 | After | $0.20 | 49 s | Yes, on its own: loaded the skill, ran `check.cjs` with click/press steps at 1280 and 390, read the 390 screenshot | `ui: /index.html at 1280 and 390 => 0 fixed, 0 open; ...`, backed by a `ran` line in `runs.jsonl` |
 
 The fix takes UI files from the coder's `changes:` list as well as Write/Edit, accepts `ui: not run` only when the checker was tried, names the checker's path, and tells coders the checker brings its own browser. In both runs the coder made the canvas shrink to fit, so the phone overflow was fixed while writing the code rather than found by the check; a rerun of the checker at 1280, 390 and 320 found no issues. The send-back path was not exercised live (the coder complied without it); it is covered by tests.
+
+## UI debug, bench (touch task)
+
+`bench/tasks/touch`: add on-screen arrow buttons, a Pause/Resume button and a localStorage Best score to the Snake page, which has no viewport meta tag (on a phone it lays out at 980px and is zoomed out; the task does not mention it). The hidden check (`hidden.cjs`) clicks the controls at 1280 px (6 checks), measures the layout on an emulated phone at 390 and 320 px (8: lays out at device width, canvas fits, controls on screen and at least 40 px), requires no console errors and the engine tests; success needs 6/6, 7/8 and both. The unchanged page fails; the reference solution scores 15/15. Configs `uion` and `uioff` (option `uiDebug`), both told to brief a `triad:triad-coder`, 4 runs each: `python3 bench/run_bench.py --configs uion,uioff --tasks ui --reps 4`.
+
+| `uiDebug` | Passed | Mean cost | Opus | Sonnet | Mean time | Checker runs | Replies sent back |
+|---|---|---|---|---|---|---|---|
+| off | 2/4 | $0.240 | $0.167 | $0.073 | 48 s | 0 | 0 |
+| on | 4/4 | $0.249 | $0.153 | $0.096 | 58 s | 1–5 per run | 0 |
+| on, before 9590eb6 | 4/4 | $0.306 | $0.203 | $0.102 | 67 s | ran each time | 4 (one per run) |
+
+Both failures with the option off are the phone layout (no viewport tag: the page lays out at 980 px). With it on, the coders' checker runs flagged it and they added the tag. The check adds about $0.02 of Sonnet per coder and 10 s; the orchestrator spent slightly less, so the total rose about $0.01 (4%), within the noise of four runs.
+
+The first "on" round found a bug: every coder was sent back once although it had run the checker (three deleted `.triad/` with its run log, one edited and checked in one Bash command and the edit was dated after the check). That cost about $0.06 and 9 s a run. Fixed in 9590eb6 (checker runs are read from the Bash output; an edit in the same command as a check is dated first; briefs say to leave `.triad/`); the "on" row is the rerun.
