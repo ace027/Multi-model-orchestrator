@@ -50,6 +50,7 @@ For a structured project, use the Legion workflow:
 | `/triad:quick` | One small task outside the plan. |
 | `/triad:audit` | A read-only audit of the repo or a folder: bugs, security, scale, missing tests, speed and what to delete, ranked in plain English. |
 | `/triad:ui-debug` | Check a UI change in a real browser (see UI debugging). Triad runs it on its own after UI files change. |
+| `/triad:codex` | A read-only code review or design opinion from OpenAI Codex on your ChatGPT subscription (see Codex). |
 | `/triad status`, `/triad validate`, `/triad debt` | Where the project is and what to run next; schema checks; the `shortcut:` comments in the code. No model calls. |
 
 [`../docs/commands.md`](../docs/commands.md) lists all 22 commands with their arguments. [`../docs/control-modes.md`](../docs/control-modes.md) explains how much freedom agents get during a build.
@@ -76,6 +77,16 @@ The option `uiDebug` (default on) makes every UI change get checked in a browser
 - **When it runs:** Triad watches writes. When the orchestrator, a coder or a workflow agent writes a UI file (markup, styles, component and template formats, Android layouts, and code under folders such as `components/`, `pages/`, `screens/`; not tests, stories or build output), the writer is told to run the skill. This covers files written with Write or Edit and, in a git repository, files a Bash command changes (a script, `sed`, a generator): Triad compares git's changed and untracked UI files, with their modification times and sizes, before and after each Bash call. It is told again after a later UI write.
 - **Coders report it.** A coder that changed UI files must end its reply with a `ui:` line saying what the check covered and found, or `ui: not run: <reason>`. A reply without one, or whose `ui:` line reports a check when `runs.jsonl` has no run newer than the coder's last UI write, is sent back once. Coders have the Skill tool for this skill only. Helpers are not asked.
 - **Cost:** on the `touch` bench task (touch controls for a page with a phone layout bug) the check added about $0.01 a run (4%) and 10 s, and raised the pass rate from 2/4 to 4/4 ([`../docs/results.md`](../docs/results.md)). Turn it off with `uiDebug: false`.
+
+## Codex
+
+The option `codex` (default on) lets the orchestrator ask OpenAI Codex, on your own ChatGPT subscription, for a second opinion from another model family:
+
+- **Setup, on your machine:** `npm install -g @openai/codex`, then `codex login` and choose Sign in with ChatGPT. Triad never sees your credentials; the official `codex` CLI keeps the login and Triad runs it.
+- **When:** at session start Triad runs `codex login status`. Logged in, the orchestrator's guidance offers the `triad:codex` skill; not installed or not logged in, nothing is added and nothing is spent.
+- **What it does:** `review` (a branch against its base, the uncommitted changes, or a commit, optionally with a focus) and `design` (a question, optionally with the files to start from). Every run is `codex exec --sandbox read-only --ephemeral`: Codex reads the repository and never edits it. The answer is printed and saved under `.triad/codex/`. The orchestrator checks each finding against the code before acting on it.
+- **Cost:** Codex usage counts against your ChatGPT plan's Codex limits, not Anthropic tokens; Triad pays only for the orchestrator reading the answer. Only the orchestrator runs it (coders and helpers cannot).
+- **By hand:** `/triad:codex`, or `node <plugin>/skills/codex/codex.cjs status | review --base main | design "question"`.
 
 ## Cost
 
@@ -125,6 +136,7 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `fixMinor` | true | After a review passes, one coder round fixes its minor and medium-confidence findings; the checks run again and the round is undone if one fails. |
 | `notify` | true | When `/triad:auto` finishes or stops, send one push notification line: how far it got, why it stopped, the spend. Needs push notifications on in Claude Code. |
 | `uiDebug` | true | Agents that change UI files run the `triad:ui-debug` browser check; coders report it in a `ui:` line (see UI debugging). |
+| `codex` | true | With the `codex` CLI logged in, the orchestrator may get read-only reviews and design opinions from Codex on your ChatGPT subscription (see Codex). |
 | `lean` | full | The smallest complete change (see Lean): `off`, `lite`, `full` or `ultra`. |
 | `openPane` | false | Open the Triad pane at session start. A pane opened this way seats from 144 terminal columns; `/triad pane` opens it at any width. |
 
@@ -157,4 +169,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.2.0.
+Version 1.3.0.

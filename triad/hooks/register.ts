@@ -6,6 +6,7 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
+import { CODEX_GUIDE } from './codex.ts'
 import { isUiFile, uiChanged, uiFilesInReply, uiListed, uiReminder, uiReplyProblem, uiRunsSince, UI_BRIEF, UI_CHECKER, UI_RUNS, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
@@ -107,6 +108,8 @@ You hold the agents-orchestrator role yourself; that persona is never spawned. T
 // The Legion guide plus the knowledge index built at session start from the
 // plugin's own files (byte-stable for a plugin version).
 let legionGuide = LEGION_GUIDE
+// Whether the codex CLI is installed and logged in (checked once at session start, option codex).
+let codexReady = false
 
 const depthOf = (id: string | undefined): number => (id ? 1 + depthOf(parents[id]) : 0)
 const runDir = () => `${cwd}/.triad/run`
@@ -550,6 +553,7 @@ export const register: Register = (on, options) => {
     ledger.options = { ...opts }
     earlier = earlierSpend(parseSpend(await ioOf($).read(SPEND_FILE)), sessionId)
     await $.fs.write(`${cwd}/.triad/.gitignore`, '*\n')
+    codexReady = opts.codex ? (await ioOf($).run(['codex', 'login', 'status'], { timeoutMs: 15_000 }).catch(() => ({ exitCode: 1 }))).exitCode === 0 : false
     await $.tool.register({
       name: 'delegate_menial',
       description:
@@ -580,7 +584,7 @@ export const register: Register = (on, options) => {
   on('prompt.section', { name: 'communication' }, async ($, e, next) => {
     const r = await next(e)
     ledger.contextInjections = (ledger.contextInjections ?? 0) + 1
-    return { text: (r.text ? r.text + '\n\n' : '') + ORCHESTRATOR_GUIDE + (opts.lean !== 'off' ? `\n\n${leanGuide(opts.lean)}` : '') }
+    return { text: (r.text ? r.text + '\n\n' : '') + ORCHESTRATOR_GUIDE + (opts.lean !== 'off' ? `\n\n${leanGuide(opts.lean)}` : '') + (codexReady ? `\n\n${CODEX_GUIDE}` : '') }
   })
 
   // The Legion coordination rules and the command and persona index ride with

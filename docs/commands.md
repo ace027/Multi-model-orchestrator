@@ -108,6 +108,14 @@ Check a UI change in a real browser and fix what it broke. A skill rather than a
 
 It lists the changed UI files and the routes they affect, then runs Triad's checker, `node <skill dir>/check.cjs`, with `--start "<dev command>" --url <url>`, `--url <url>` or `--static <dir>`, plus `--routes`, `--widths` (default `1280,390`), `--out` and `--steps <json>` (click, fill, press, wait, goto; a screenshot after each). The checker uses the project's Playwright, a global one, or one it installs once into `~/.cache/triad/ui`. For each route and width it records console errors, page errors and failed requests, saves screenshots, and flags layout faults and accessibility basics; it writes `report.json`, appends a line to `.triad/ui/runs.jsonl`, prints a summary, and exits 2 when it could not run. The agent reads the screenshots, fixes what the change caused, rechecks (about 3 rounds or 10 minutes at most), and lists earlier problems without fixing them. The result is one line, `ui: <routes> at 1280 and 390 => <n> fixed, <m> open`, or `ui: not run: <reason>` with what it checked instead. A coder that changed UI files must put that line in its reply, and a line that reports a check needs a checker run newer than the coder's last UI write; otherwise the reply is sent back once.
 
+### /triad:codex
+
+`/triad:codex`
+
+A read-only code review or design opinion from OpenAI Codex on the user's ChatGPT subscription. A skill rather than a workflow command: when `codex login status` succeeds at session start (option `codex`), the orchestrator's guidance offers it for a non-trivial change before it is called done and for open-ended design decisions; you can run it yourself.
+
+It runs `node <skill dir>/codex.cjs`: `status`; `review --base <branch> | --uncommitted | --commit <sha>` with an optional `--focus "<what matters>"`; or `design "<question>" [--file <path> ...]`; options `--model` and `--timeout <minutes>` (default 20). Each run is `codex exec --sandbox read-only --ephemeral`, so Codex never edits files. The answer is printed and saved to `.triad/codex/<time>-<mode>.md`, and each run is logged in `.triad/codex/runs.jsonl`. Exit 2 means Codex did not run (not installed, not logged in, or an error such as a usage limit), with the reason printed. The orchestrator verifies each finding against the code before acting on it, and only the orchestrator may run the skill.
+
 ### /triad:polish
 
 `/triad:polish [path | glob | --phase N] [--scope=changed|dependents|directory] [--dry-run] [--preview] [--save] [--auto]`
