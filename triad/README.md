@@ -50,7 +50,7 @@ For a structured project, use the Legion workflow:
 | `/triad:quick` | One small task outside the plan. |
 | `/triad:audit` | A read-only audit of the repo or a folder: bugs, security, scale, missing tests, speed and what to delete, ranked in plain English. |
 | `/triad:ui-debug` | Check a UI change in a real browser (see UI debugging). Triad runs it on its own after UI files change. |
-| `/triad:codex` | A read-only code review or design opinion from OpenAI Codex on your ChatGPT subscription (see Codex). |
+| `/triad:codex` | Codex agents (OpenAI Codex on your ChatGPT subscription, read-only) for reviews and design opinions, which the orchestrator creates and talks to (see Codex). |
 | `/triad status`, `/triad validate`, `/triad debt` | Where the project is and what to run next; schema checks; the `shortcut:` comments in the code. No model calls. |
 
 [`../docs/commands.md`](../docs/commands.md) lists all 22 commands with their arguments. [`../docs/control-modes.md`](../docs/control-modes.md) explains how much freedom agents get during a build.
@@ -80,13 +80,14 @@ The option `uiDebug` (default on) makes every UI change get checked in a browser
 
 ## Codex
 
-The option `codex` (default on) lets the orchestrator ask OpenAI Codex, on your own ChatGPT subscription, for a second opinion from another model family:
+The option `codex` (default on) lets the orchestrator create OpenAI Codex agents on your own ChatGPT subscription and talk to them directly, for a second opinion from another model family:
 
 - **Setup, on your machine:** `npm install -g @openai/codex`, then `codex login` and choose Sign in with ChatGPT. Triad never sees your credentials; the official `codex` CLI keeps the login and Triad runs it.
-- **When:** at session start Triad runs `codex login status`. Logged in, the orchestrator's guidance offers the `triad:codex` skill; not installed or not logged in, nothing is added and nothing is spent.
-- **What it does:** `review` (a branch against its base, the uncommitted changes, or a commit, optionally with a focus) and `design` (a question, optionally with the files to start from). Every run is `codex exec --sandbox read-only --ephemeral`: Codex reads the repository and never edits it. The answer is printed and saved under `.triad/codex/`. The orchestrator checks each finding against the code before acting on it.
-- **Cost:** Codex usage counts against your ChatGPT plan's Codex limits, not Anthropic tokens; Triad pays only for the orchestrator reading the answer. Only the orchestrator runs it (coders and helpers cannot).
-- **By hand:** `/triad:codex`, or `node <plugin>/skills/codex/codex.cjs status | review --base main | design "question"`.
+- **When:** at session start Triad runs `codex login status`. Logged in, the orchestrator gets the `codex_agent` tool and a short guide; not installed or not logged in, nothing is added and nothing is spent.
+- **Agents:** `start` creates a named agent, a code reviewer or a design consultant, with a brief; `send` continues the conversation with it (it keeps its context: the orchestrator can question a finding, push back, or ask it to look again after a fix); `list` and `end`. Each agent is a Codex session that Triad resumes (`codex exec resume`), recorded in `.triad/codex/agents.json`.
+- **Read-only:** every turn runs `codex exec --sandbox read-only`: Codex reads the repository and runs read-only commands, and never edits. Answers are saved under `.triad/codex/`. The orchestrator checks each finding against the code before acting on it. Only the orchestrator talks to Codex (coders and helpers cannot).
+- **Cost:** Codex usage counts against your ChatGPT plan's Codex limits, not Anthropic tokens; Triad pays for the orchestrator writing briefs and reading answers. A turn takes minutes; it runs as a background job, so it does not hold Triad's hooks.
+- **By hand:** `/triad:codex`, or `node <plugin>/skills/codex/codex.cjs status | start <name> --role review <brief> | send <name> <message> | list | end <name>`, and one-shot `review --base main` or `design "question"`.
 
 ## Cost
 
@@ -136,7 +137,7 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `fixMinor` | true | After a review passes, one coder round fixes its minor and medium-confidence findings; the checks run again and the round is undone if one fails. |
 | `notify` | true | When `/triad:auto` finishes or stops, send one push notification line: how far it got, why it stopped, the spend. Needs push notifications on in Claude Code. |
 | `uiDebug` | true | Agents that change UI files run the `triad:ui-debug` browser check; coders report it in a `ui:` line (see UI debugging). |
-| `codex` | true | With the `codex` CLI logged in, the orchestrator may get read-only reviews and design opinions from Codex on your ChatGPT subscription (see Codex). |
+| `codex` | true | With the `codex` CLI logged in, the orchestrator can create Codex agents on your ChatGPT subscription and talk to them, for read-only reviews and design opinions (see Codex). |
 | `lean` | full | The smallest complete change (see Lean): `off`, `lite`, `full` or `ultra`. |
 | `openPane` | false | Open the Triad pane at session start. A pane opened this way seats from 144 terminal columns; `/triad pane` opens it at any width. |
 
