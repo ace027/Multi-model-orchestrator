@@ -6,7 +6,6 @@ import { PANE, registerPane } from './pane.tsx'
 import { PROGRESS_SYSTEM, TRIMMED_RESULT, WRAP_UP_NOTE, TIME_NOTE, apiChars, newMeter, parseProgress, partialReply, progressPrompt, project, resultOverflows, transcriptTail, type Meter } from './ceiling.ts'
 import { LEGION_TOOLS } from './legion/tools.ts'
 import { leanBrief, leanGuide, leanLevel } from './lean.ts'
-import { CODEX_GUIDE, CODEX_TOOL, CODEX_TOOL_SPEC, codexArgs, type CodexInput } from './codex.ts'
 import { isUiFile, uiChanged, uiFilesInReply, uiListed, uiReminder, uiReplyProblem, uiRunsSince, UI_BRIEF, UI_CHECKER, UI_RUNS, UI_SKILL } from './ui.ts'
 import { renderDebt, scanDebt } from './legion/debt.ts'
 import { BUDGET_AGENT_NOTE, BUDGET_OVER, BUDGET_WARN, SPEND_FILE, bindingBudget, earlierSpend, parseSpend, spentOf } from './budget.ts'
@@ -108,8 +107,6 @@ You hold the agents-orchestrator role yourself; that persona is never spawned. T
 // The Legion guide plus the knowledge index built at session start from the
 // plugin's own files (byte-stable for a plugin version).
 let legionGuide = LEGION_GUIDE
-// Whether the codex CLI is installed and logged in (checked once at session start, option codex).
-let codexReady = false
 
 const depthOf = (id: string | undefined): number => (id ? 1 + depthOf(parents[id]) : 0)
 const runDir = () => `${cwd}/.triad/run`
@@ -257,37 +254,6 @@ async function uiSnapshot($: any): Promise<Map<string, string> | undefined> {
     } catch { snap.set(p, 'gone') }
   }
   return snap
-}
-
-// One turn with a Codex agent (start, send, list, end) through skills/codex/codex.cjs. A turn
-// takes minutes, so it runs as a background job and the hook waits with $.process.run, whose
-// time is not the hook's own (SPIKE.md, hook budget).
-async function codexCall($: any, input: CodexInput): Promise<{ ok: boolean; text: string }> {
-  const io = ioOf($)
-  const script = `${$.plugin.root}/skills/codex/codex.cjs`
-  const job = `.triad/codex/job-${Date.now().toString(36)}-${++seq}`
-  let message: string | undefined
-  if (input.message?.trim()) { message = `${job}.msg`; await io.write(message, input.message) }
-  const argv = codexArgs(input, message)
-  if ('error' in argv) return { ok: false, text: `triad: ${argv.error}` }
-  const q = (a: string) => `'${a.replace(/'/g, `'\\''`)}'`
-  const cmd = ['node', script, ...argv].map(q).join(' ')
-  if (input.action === 'list' || input.action === 'end') {
-    const r = await io.run(['bash', '-c', cmd], { timeoutMs: 60_000 })
-    return { ok: r.exitCode === 0, text: (r.stdout + r.stderr).trim() }
-  }
-  progress(`codex ${input.action} ${input.name}: running`)
-  const started = await io.run(['bash', '-c', `(${cmd} > ${job}.out 2>&1; echo $? > ${job}.code) > /dev/null 2>&1 &`], { timeoutMs: 30_000 })
-  if (started.exitCode !== 0) return { ok: false, text: `triad: the Codex job could not start: ${started.stderr.trim()}` }
-  for (let i = 0; i < 4 && !(await io.read(`${job}.code`))?.trim(); i++) {
-    await io.run(['bash', '-c', `for i in $(seq 1 580); do [ -s ${job}.code ] && exit 0; sleep 1; done; exit 3`], { timeoutMs: 600_000 })
-  }
-  const code = (await io.read(`${job}.code`))?.trim()
-  const out = ((await io.read(`${job}.out`)) ?? '').trim()
-  await io.run(['rm', '-f', `${job}.code`, `${job}.out`, `${job}.msg`]).catch(() => undefined)
-  progress(`codex ${input.action} ${input.name}: ${code === '0' ? 'answered' : 'no answer'}`)
-  if (!code) return { ok: false, text: 'triad: the Codex agent did not answer within 38 minutes.' }
-  return { ok: code === '0', text: out || `triad: codex exited ${code} with no output.` }
 }
 
 async function waitForAnswer($: any, agentId: string, ms: number): Promise<string | undefined> {
@@ -584,8 +550,6 @@ export const register: Register = (on, options) => {
     ledger.options = { ...opts }
     earlier = earlierSpend(parseSpend(await ioOf($).read(SPEND_FILE)), sessionId)
     await $.fs.write(`${cwd}/.triad/.gitignore`, '*\n')
-    codexReady = opts.codex ? (await ioOf($).run(['codex', 'login', 'status'], { timeoutMs: 15_000 }).catch(() => ({ exitCode: 1 }))).exitCode === 0 : false
-    if (codexReady) await $.tool.register({ ...CODEX_TOOL_SPEC, isDeferred: false })
     await $.tool.register({
       name: 'delegate_menial',
       description:
@@ -616,7 +580,7 @@ export const register: Register = (on, options) => {
   on('prompt.section', { name: 'communication' }, async ($, e, next) => {
     const r = await next(e)
     ledger.contextInjections = (ledger.contextInjections ?? 0) + 1
-    return { text: (r.text ? r.text + '\n\n' : '') + ORCHESTRATOR_GUIDE + (opts.lean !== 'off' ? `\n\n${leanGuide(opts.lean)}` : '') + (codexReady ? `\n\n${CODEX_GUIDE}` : '') }
+    return { text: (r.text ? r.text + '\n\n' : '') + ORCHESTRATOR_GUIDE + (opts.lean !== 'off' ? `\n\n${leanGuide(opts.lean)}` : '') }
   })
 
   // The Legion coordination rules and the command and persona index ride with
@@ -957,14 +921,6 @@ export const register: Register = (on, options) => {
     const note = await noteUi($, e.agentId, changed, checked ? t0 : undefined)
     return note ? { ...r, context: [...(r.context ?? []), note] } : r
   }).catch(($, e, next) => next(e))
-
-  // Codex agents: the orchestrator creates them and talks to them directly.
-  on('tool.call', { tool: CODEX_TOOL }, async ($, e, next) => {
-    if (e.agentId) return { result: 'triad: only the orchestrator talks to Codex agents.', isError: true }
-    if (!codexReady) return { result: 'triad: the codex CLI is not logged in (run codex login and choose Sign in with ChatGPT, then start a new session).', isError: true }
-    const r = await codexCall($, e as unknown as CodexInput)
-    return { result: r.text, ...(r.ok ? {} : { isError: true }) }
-  }).catch(() => ({ result: 'triad: the Codex call failed. Try again.', isError: true }))
 
   // Read-only tools that spend nothing stay open once a budget is reached.
   const FREE_TOOLS = new Set(['planning_status', 'estimate'])

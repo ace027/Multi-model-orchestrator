@@ -24,5 +24,3 @@ jobs:
         run: bun triad/scripts/release-check.ts
       - name: Spawn truthfulness
         run: bun triad/scripts/spawn-truthfulness.ts
-      - name: Codex bridge self-test (a fake codex CLI)
-        run: node triad/skills/codex/selftest.cjs
