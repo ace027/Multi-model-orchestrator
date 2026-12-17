@@ -174,12 +174,13 @@ export const LEGION_TOOLS = [
   },
   {
     name: 'map',
-    description: 'Codebase map in code. build: inventory, languages, stack, conventions, complexity, debt, hotspots, import graph, tests, routes, env names, symbols; writes .planning/CODEBASE.md, .planning/codebase/ (index.jsonl, symbols.json, search.md) and directory-mappings.yaml, keeps earlier narrative sections and returns the facts for the pending ones. check: freshness (absent/partial/stale/fresh) without writing. narrate: write narrative sections (Architecture Overview, Functionality Inventory, Module Ownership, Risk Areas, Agent Guidance, Setup / Runbook, Pattern Library, Confidence). query: ranked chunks from the index for a question.',
+    description: 'Codebase map in code. build: inventory, languages, stack, conventions, complexity, debt, hotspots, import graph, tests, routes, env names, symbols; writes .planning/CODEBASE.md, .planning/codebase/ (index.jsonl, symbols.json, search.md) and directory-mappings.yaml, keeps earlier narrative sections and returns the facts for the pending ones. check: freshness (absent/partial/stale/fresh) without writing. narrate: write narrative sections (Architecture Overview, Functionality Inventory, Module Ownership, Risk Areas, Agent Guidance, Setup / Runbook, Pattern Library, Confidence). query: ranked chunks from the index for a question (with repo "all", across every repo of the session). bridge: integration report, the HTTP calls this repo makes matched against the routes and OpenAPI paths `server` serves (missing endpoints, method mismatches, unused endpoints); writes .planning/codebase/integration-<server>.md.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['build', 'check', 'narrate', 'query'] },
+        action: { type: 'string', enum: ['build', 'check', 'narrate', 'query', 'bridge'] },
         scope: str('Limit the map to this directory.'), query: str('Search terms.'),
+        server: str('bridge: the repo that serves the API (a repo name of this session, or a path). The calling repo is `repo` (default the start directory).'),
         sections: { type: 'object', description: 'Section heading -> markdown body.', additionalProperties: { type: 'string' } },
       },
       required: ['action'],

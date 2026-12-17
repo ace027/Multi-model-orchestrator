@@ -640,12 +640,13 @@ export async function mapNarrate(io: Io, sections: Record<string, string>): Prom
 }
 
 // Retrieval over the existing index (no generation): path 5, symbol 4, keyword 1 each.
-export async function mapQuery(io: Io, query: string): Promise<string> {
+type Hit = { c: any; s: number; why: string[] }
+async function mapSearch(io: Io, query: string, limit = 5): Promise<{ hits: Hit[]; warn: string[] } | undefined> {
   const idx = await io.read('.planning/codebase/index.jsonl')
-  if (idx === undefined || (await io.read('.planning/codebase/symbols.json')) === undefined) return 'No map index exists. Run `/triad:map` first.'
+  if (idx === undefined || (await io.read('.planning/codebase/symbols.json')) === undefined) return undefined
   const terms = query.toLowerCase().split(/[^a-z0-9_./-]+/).filter(t => t.length > 1)
   const chunks = idx.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l) } catch { return undefined } }).filter(Boolean) as any[]
-  const scored = chunks.map(c => {
+  const hits = chunks.map(c => {
     const why: string[] = []
     let s = 0
     for (const t of terms) {
@@ -655,11 +656,38 @@ export async function mapQuery(io: Io, query: string): Promise<string> {
       if (String(c.kind) === t) s += 1
     }
     return { c, s, why: [...new Set(why)] }
-  }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 5)
+  }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, limit)
   const f = await freshness(io)
-  const warn = f.status === 'fresh' ? [] : [`Warning: the map is ${f.status}${f.reason ? ` (${f.reason})` : ''}; read the source before acting.`, '']
+  return { hits, warn: f.status === 'fresh' ? [] : [`Warning: the map is ${f.status}${f.reason ? ` (${f.reason})` : ''}; read the source before acting.`] }
+}
+
+export async function mapQuery(io: Io, query: string): Promise<string> {
+  const r = await mapSearch(io, query)
+  if (!r) return 'No map index exists. Run `/triad:map` first.'
+  const warn = r.warn.length ? [...r.warn, ''] : []
+  const scored = r.hits
   if (!scored.length) return [...warn, `No chunks match "${query}". Try other terms, or read CODEBASE.md.`].join('\n')
   return [...warn, '## Map Search Results', '', '| Rank | Chunk | Path | Lines | Kind | Why it matched |', '|------|-------|------|-------|------|----------------|',
     ...scored.map((x, i) => `| ${i + 1} | ${x.c.id} | ${x.c.path} | ${x.c.start_line}-${x.c.end_line} | ${x.c.kind} | ${x.why.join(', ')} |`),
     '', '### Read Next', ...scored.map(x => `- \`${x.c.path}\` lines ${x.c.start_line}-${x.c.end_line}`), '', 'Read the source before acting: summaries are not truth.'].join('\n')
+}
+
+// The same search over several repos' maps, ranked together, each hit labelled
+// with its repo and given by full path.
+export async function mapQueryAll(repos: { name: string; io: Io }[], query: string): Promise<string> {
+  const rows: (Hit & { repo: string; root: string })[] = []
+  const notes: string[] = []
+  for (const r of repos) {
+    const found = await mapSearch(r.io, query, 8)
+    if (!found) { notes.push(`${r.name}: no map index (run \`/triad:map --repo ${r.name}\`)`); continue }
+    for (const w of found.warn) notes.push(`${r.name}: ${w}`)
+    rows.push(...found.hits.map(h => ({ ...h, repo: r.name, root: r.io.root })))
+  }
+  rows.sort((a, b) => b.s - a.s)
+  const top = rows.slice(0, 8)
+  const head = notes.length ? [...notes.map(n => `- ${n}`), ''] : []
+  if (!top.length) return [...head, `No chunks match "${query}" in ${repos.map(r => r.name).join(', ')}.`].join('\n')
+  return [...head, `## Map Search Results (${repos.map(r => r.name).join(', ')})`, '', '| Rank | Repo | Path | Lines | Kind | Why it matched |', '|------|------|------|-------|------|----------------|',
+    ...top.map((x, i) => `| ${i + 1} | ${x.repo} | ${x.c.path} | ${x.c.start_line}-${x.c.end_line} | ${x.c.kind} | ${x.why.join(', ')} |`),
+    '', '### Read Next', ...top.map(x => `- \`${x.root}/${x.c.path}\` lines ${x.c.start_line}-${x.c.end_line}`), '', 'Read the source before acting: summaries are not truth.'].join('\n')
 }

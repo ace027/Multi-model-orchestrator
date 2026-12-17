@@ -24,11 +24,14 @@ Questioning flow, then `project_init` writes PROJECT/ROADMAP/STATE from Legion's
 
 ### /triad:map
 
-`/triad:map [--check] [--refresh] [--scope <dir>] [--query <terms>]`
+`/triad:map [--check] [--refresh] [--scope <dir>] [--query <terms>] [--bridge <server repo>] [--repo <name> | --repo all]`
 
 Map the codebase into .planning/CODEBASE.md and a retrieval index, or search an existing map.
 
 Codebase map and retrieval index (`index.jsonl`, `symbols.json`) in code (`.planning/CODEBASE.md`, `.planning/codebase/`); Haiku writes the narrative sections; freshness check and query in code.
+
+- `--repo NAME` maps or searches another repo of the session (option `repos`). `--query <terms> --repo all` searches every repo's map at once and ranks the hits together, each with its repo and full path.
+- `--bridge <server>` writes an integration report, computed in code, to `.planning/codebase/integration-<server>.md` in the calling repo (the start directory, or `--repo`). It finds the calling repo's HTTP calls (fetch, axios and other clients, Python requests, Go net/http) and matches them against the routes in the server repo's code and in any OpenAPI or Swagger file. Each parameter is compared as `:param`, and a prefix only one side has, such as `/api`, is allowed. The report lists endpoints missing on the server, method mismatches, server endpoints nobody calls, and the matched calls, each with file and line. `/triad:plan` reads it. The server can be a repo name of the session or a path.
 
 ### /triad:spec
 
@@ -224,6 +227,7 @@ These run in mod code with no model call, so they cost nothing.
 | `/triad pane` | Opens the same as a live pane that redraws as agents run. |
 | `/triad status [--dry-run]` | Dashboard for a `.planning/` project: phase, progress, the next command to run, and the control mode. `--dry-run` prints the checks and planned actions as a dry-run report instead. |
 | `/triad debt` | Lists every `shortcut:` comment (and Ponytail's older `ponytail:`) in the repo, by file, and tags the ones that name no point to revisit them `[no-trigger]`. `/triad status` shows the count; retro and milestone facts list the no-trigger ones. |
+| `/triad repos` | Lists the session's repos (option `repos`) with each project's phase and validation summary. In a session with several repos, `/triad status`, `/triad validate` and `/triad debt` take `--repo NAME`, and so does every `/triad:*` command. |
 | `/triad validate [--ci] [--fix]` | Schema and consistency checks of `.planning/`: plan frontmatter, STATE and ROADMAP agreement, persona names, settings and the authority matrix. Exit code 0 (pass), 1 (warnings) or 2 (failures); `--ci` prints only the summary line; `--fix` repairs what it safely can and lists the fixes. |
 
 ## Build authority
