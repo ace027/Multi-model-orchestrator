@@ -23,7 +23,7 @@ import { preBuildCheck, preShipAudit } from './legion/gates.ts'
 import type { Io, RunResult } from './legion/io.ts'
 import type { Agents } from './legion/build.ts'
 import { parseState } from './legion/planning.ts'
-import { pickRepo, relIn, repoArg, repoOf, repoProperty, reposGuide, parseRepos, type Repo } from './repos.ts'
+import { absPath, baseName, pickRepo, relIn, repoArg, repoOf, repoProperty, reposGuide, parseRepos, type Repo } from './repos.ts'
 import { COMPRESS_TOOLS, SUMMARY_SYSTEM, chunks, describeCall, eligible, errorLines, headTail, mergePrompt, overThreshold, render as renderCompressed, summaryPrompt } from './compress.ts'
 
 // Triad, Mode B (routed flat; see SPIKE.md). Only the orchestrator (main loop)
@@ -518,9 +518,22 @@ function agentsOf($: any, log: (line: string) => void = () => {}, root = cwd): A
 const HEARTBEAT = 5 * 60_000
 const LONG_TOOLS = new Set(['build_phase', 'review_phase', 'persona_run', 'polish', 'ship'])
 async function legionTool($: any, name: string, rawInput: any): Promise<string> {
-  const picked = pickRepo(repos.length ? repos : [{ name: 'repo', root: cwd }], rawInput ?? {})
+  const list = repos.length ? repos : [{ name: baseName(cwd), root: cwd }]
+  let raw = { ...(rawInput ?? {}) }
+  // A map search over every repo (repo "all").
+  const all = name === 'map' && String(raw.repo ?? '').toLowerCase() === 'all'
+  if (all) { delete raw.repo; raw.all_repos = list.map(r => ({ name: r.name, root: r.root })) }
+  const picked = pickRepo(list, raw)
   if ('error' in picked) return `triad: ${picked.error}`
-  const { repo, input } = picked
+  const { repo } = picked
+  let input: any = picked.input
+  // An integration report: the server is a repo of the session, or a path.
+  if (name === 'map' && input.action === 'bridge' && input.server) {
+    const srv = pickRepo(list, { repo: String(input.server) })
+    const server = 'error' in srv ? (String(input.server).includes('/') ? { name: baseName(String(input.server)), root: absPath(String(input.server), cwd) } : undefined) : srv.repo
+    if (!server) return `triad: ${(srv as { error: string }).error}`
+    input = { ...input, server_root: server.root, server_name: server.name, client_name: repo.name }
+  }
   await activate($, repo.root)
   const io = ioOf($, repo.root)
   const root = repo.root
@@ -638,7 +651,10 @@ export const register: Register = (on, options) => {
     })
     for (const t of LEGION_TOOLS) {
       // Several repos: every Legion tool takes the repo it works on.
-      const schema: any = repos.length > 1 ? { ...t.inputSchema, properties: { ...((t.inputSchema as any).properties ?? {}), repo: repoProperty(repos) } } : t.inputSchema
+      const prop: any = repoProperty(repos)
+      // The map tool can also search every repo at once.
+      if (t.name === 'map') Object.assign(prop, { enum: [...prop.enum, 'all'], description: `${prop.description} With action query, "all" searches every repo's map.` })
+      const schema: any = repos.length > 1 ? { ...t.inputSchema, properties: { ...((t.inputSchema as any).properties ?? {}), repo: prop } } : t.inputSchema
       await $.tool.register({ ...t, inputSchema: schema, isDeferred: true })
     }
     try {

@@ -39,7 +39,7 @@ describe('repos option', () => {
 })
 
 // Two repos on disk: /work/psa (the start directory) and /work/rmm.
-function world(on: any, files: Record<string, string>, log: { writes: Record<string, string>; spawns: any[]; tools: any[]; runs: { argv: string[]; cwd: string }[] }, run?: (argv: string[]) => void) {
+function world(on: any, files: Record<string, string>, log: { writes: Record<string, string>; spawns: any[]; tools: any[]; runs: { argv: string[]; cwd: string }[] }, run?: (argv: string[], cwd?: string) => string | void) {
   mock.store(on)
   on('session.start', () => ({ cwd: '/work/psa' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -58,7 +58,11 @@ function world(on: any, files: Record<string, string>, log: { writes: Record<str
     if (!out.size) throw new Error('ENOENT')
     return { value: [...out].map(([name, dir]) => ({ name, kind: dir ? 'dir' : 'file' })) }
   })
-  on('process.run', (_$: any, e: any) => { log.runs.push({ argv: e.argv, cwd: e.init?.cwd }); run?.(e.argv); return { value: { exitCode: e.argv[1] === 'diff' ? 1 : 0, stdout: '', stderr: '' } } })
+  on('process.run', (_$: any, e: any) => {
+    log.runs.push({ argv: e.argv, cwd: e.init?.cwd })
+    const out = run?.(e.argv, e.init?.cwd)
+    return { value: { exitCode: e.argv[1] === 'diff' ? 1 : 0, stdout: typeof out === 'string' ? out : '', stderr: '' } }
+  })
   on('ui.log', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
   on('prompt.section', (_$: any, e: any) => ({ text: e.text }))
@@ -92,7 +96,7 @@ describe('a session with two repos', () => {
     await start($)
     const legion = log.tools.filter(t => t.name !== 'delegate_menial')
     expect(legion.length).toBeGreaterThan(10)
-    expect(legion.every(t => t.inputSchema.properties.repo?.enum?.join() === 'psa,rmm')).toBe(true)
+    expect(legion.every(t => t.inputSchema.properties.repo?.enum?.join() === (t.name === 'map' ? 'psa,rmm,all' : 'psa,rmm'))).toBe(true)
     expect(log.writes['/work/rmm/.triad/.gitignore']).toBe('*\n')
     expect(log.writes['/work/psa/.triad/.gitignore']).toBe('*\n')
     const s: any = await $.prompt.section({ name: 'communication', text: '' } as any)
@@ -195,5 +199,32 @@ describe('a session with two repos', () => {
     expect(commit?.cwd).toBe('/work/rmm')
     expect(log.runs.filter(x => x.argv[0] === 'git').every(x => x.cwd === '/work/rmm')).toBe(true)
     expect(files['/work/rmm/.planning/STATE.md']).toBeDefined()
+  })
+
+  test('map: a search over both repos, and the integration report from PSA to RMM', { options: { repos: 'rmm=../rmm' } }, async ($, on) => {
+    const log = newLog()
+    const files: Record<string, string> = {
+      '/work/psa/package.json': '{"name":"psa"}',
+      '/work/psa/src/rmm.ts': 'export const devices = () => fetch(`${RMM}/api/devices`)\nexport const alerts = () => fetch(`${RMM}/api/alerts`)\n',
+      '/work/rmm/package.json': '{"name":"rmm","dependencies":{"express":"4"}}',
+      '/work/rmm/src/routes.ts': "app.get('/api/devices', list)\napp.get('/api/scripts', scripts)\n",
+    }
+    // git ls-files lists the files under the command's directory.
+    world(on, files, log, (argv, cwd) => {
+      if (argv[0] === 'bash' && /git ls-files -co/.test(argv[2] ?? '') && cwd) return Object.keys(files).filter(k => k.startsWith(cwd + '/')).map(k => k.slice(cwd.length + 1)).join('\n')
+    })
+    await start($)
+    await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'm1', action: 'build' } as any)
+    await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'm2', action: 'build', repo: 'rmm' } as any)
+    expect(files['/work/rmm/.planning/codebase/index.jsonl']).toBeDefined()
+    const q: any = await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'q', action: 'query', query: 'routes', repo: 'all' } as any)
+    expect(q.result).toContain('## Map Search Results (psa, rmm)')
+    expect(q.result).toContain('`/work/rmm/src/routes.ts`')
+    const b: any = await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'b', action: 'bridge', server: 'rmm' } as any)
+    expect(b.result).toContain('Integration report written to .planning/codebase/integration-rmm.md in psa (/work/psa).')
+    expect(b.result).toContain('1 endpoint(s) matched, 1 missing on rmm, 0 with a method mismatch, 1 rmm endpoint(s) psa does not call')
+    expect(files['/work/psa/.planning/codebase/integration-rmm.md']).toMatch(/\| GET \| `\/api\/alerts` \| `src\/rmm.ts:2` \|/)
+    const bad: any = await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'b2', action: 'bridge', server: 'crm' } as any)
+    expect(bad.result).toMatch(/no repo named "crm"/)
   })
 })

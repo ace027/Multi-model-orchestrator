@@ -102,5 +102,6 @@ ${repos.map((r, i) => `- ${r.name}: ${r.root}${i === 0 ? ' (start directory, the
 - Every mcp__triad__ tool takes \`repo\`; pass it for any repo but the default. A /triad:* command's \`--repo NAME\` argument means that repo: pass it as \`repo\`, never in \`flags\`.
 - A .planning/ path in a command's rules is under that repo's root (${repos[1]!.root}/.planning/ for ${repos[1]!.name}). Read and edit that repo's files by their full paths.
 - Work that spans repos (an API in one, its client in another): agree the contract first (an API spec or shared types, in the repo that serves it), then plan each side in its own repo's project and build the serving side first. A coder you spawn yourself works in the start directory: give it full paths, and run each repo's tests and git commands in that repo.
+- Map tools across repos: map action query with repo "all" searches every repo's map; \`/triad:map --bridge SERVER\` (map action bridge) matches the calling repo's HTTP calls against the server repo's routes and writes the gaps to .planning/codebase/integration-SERVER.md, which planning reads.
 - /triad repos lists the repos with each project's position.`
 }

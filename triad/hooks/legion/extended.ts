@@ -3,7 +3,8 @@ import { loadPhase, loadProject, type Io } from './io.ts'
 import { runVerification, type Agents } from './build.ts'
 import { agentScores, briefing, claudeMemoryNote, learnList, learnRecall, learnRecord, prune, recallOutcomes } from './memory.ts'
 import { milestoneArchive, milestoneComplete, milestoneDefine, milestoneFacts, milestoneStatus } from './milestone.ts'
-import { freshness, mapBuild, mapNarrate, mapQuery, renderFreshness } from './map.ts'
+import { freshness, mapBuild, mapNarrate, mapQuery, mapQueryAll, renderFreshness } from './map.ts'
+import { mapBridge } from './bridge.ts'
 import { agentCreate, loadCustomPersonas, validateAgent } from './custom.ts'
 import { gapAnalysis, rosterLimit } from './gaps.ts'
 import { portfolioAddDep, portfolioDashboard, portfolioDetails, portfolioRegister, portfolioUnregister } from './portfolio.ts'
@@ -126,7 +127,13 @@ export async function extendedTool(io: Io, ctx: Ctx, name: string, input: any): 
         case 'build': return mapBuild(io, { scope: input.scope })
         case 'check': return renderFreshness(await freshness(io))
         case 'narrate': return mapNarrate(io, input.sections ?? {})
-        case 'query': return mapQuery(io, String(input.query ?? ''))
+        case 'query':
+          // repo "all": every repo of the session (the mod passes their roots).
+          if (Array.isArray(input.all_repos)) return mapQueryAll(input.all_repos.map((r: { name: string; root: string }) => ({ name: r.name, io: ctx.ioAt(r.root) })), String(input.query ?? ''))
+          return mapQuery(io, String(input.query ?? ''))
+        case 'bridge':
+          if (!input.server_root) return 'map bridge: name the repo that serves the API in `server`.'
+          return mapBridge(io, ctx.ioAt(String(input.server_root)), { client: String(input.client_name ?? 'this repo'), server: String(input.server_name ?? input.server) })
       }
       return 'map: unknown action'
     case 'portfolio': {
