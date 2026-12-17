@@ -58,6 +58,17 @@ For a structured project, use the Legion workflow:
 
 Triad reads and writes Legion's `.planning/` layout without migration: `PROJECT.md`, `ROADMAP.md`, `STATE.md`, `phases/NN-slug/` with its `CONTEXT`, `PLAN`, `SUMMARY` and `REVIEW` files, and Legion's root `settings.json`. Older forms (both STATE field styles, legacy plan frontmatter, `<verify><automated>` task checks) are read as they are. Existing projects keep their `commit_prefix`; new ones get `triad`. `PARITY.md` at the repository root maps every Legion feature to its Triad equivalent. The Legion material Triad derives from, and its MIT notice, are in `LEGION-NOTICE.md`.
 
+## Several repos
+
+One session can work on several repos that each have their own `.planning/` project, for example an API backend and the app that calls it. Name the other repos in the option `repos`, as `name=path` entries relative to the start directory (`rmm=../RMM`), or set it to `auto` to add every sibling folder that has a `.planning/` project. The session's start directory is always the first repo and the default.
+
+- **Planning.** Every workflow tool takes a `repo`, and every `/triad:*` command takes `--repo NAME` (`/triad:build 2 --repo rmm`). The command runs on that repo's project. Its plans, STATE, commits and verification commands all stay in that repo. Agents working one of its plans start in that repo.
+- **Writes.** An Edit or Write is checked against the directory mappings and authority log of the repo the file is in. A plan agent's writes are checked against its own plan, so a plan in one repo cannot quietly edit the other.
+- **Spend.** Spend is charged to the repo the last workflow tool worked on. Each repo's `SPEND.json` gets that repo's share of the session. `maxProjectSpend` applies to each repo on its own.
+- **`/triad repos`** lists the repos with each project's phase and validation summary. `/triad status --repo NAME` and `/triad validate --repo NAME` show one repo.
+
+Work that spans repos goes best contract-first. Write the API spec or shared types in the repo that serves them, then plan each side in its own project and build the serving side first. In a cloud session, add both repos to the session; they are cloned side by side. Locally, give Claude Code access to the other folder too (`--add-dir ../RMM` or `/add-dir`).
+
 ## Lean
 
 The option `lean` (default `full`) adds rules adapted from [Ponytail](https://github.com/DietrichGebert/ponytail) for the smallest complete change:
@@ -126,6 +137,7 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `notify` | true | When `/triad:auto` finishes or stops, send one push notification line: how far it got, why it stopped, the spend. Needs push notifications on in Claude Code. |
 | `uiDebug` | true | Agents that change UI files run the `triad:ui-debug` browser check; coders report it in a `ui:` line (see UI debugging). |
 | `lean` | full | The smallest complete change (see Lean): `off`, `lite`, `full` or `ultra`. |
+| `repos` | (empty) | Other repos this session works on, each with its own `.planning/` project: `name=path` entries, comma separated, or `auto` (see Several repos). |
 | `openPane` | false | Open the Triad pane at session start. A pane opened this way seats from 144 terminal columns; `/triad pane` opens it at any width. |
 
 A helper brief over 40k tokens is refused at spawn: give the job to a coder, or split it.
@@ -157,4 +169,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.2.0.
+Version 1.3.0.

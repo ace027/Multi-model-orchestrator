@@ -22,6 +22,8 @@ import { loadCustomPersonas } from './legion/custom.ts'
 import { preBuildCheck, preShipAudit } from './legion/gates.ts'
 import type { Io, RunResult } from './legion/io.ts'
 import type { Agents } from './legion/build.ts'
+import { parseState } from './legion/planning.ts'
+import { pickRepo, relIn, repoArg, repoOf, repoProperty, reposGuide, parseRepos, type Repo } from './repos.ts'
 import { COMPRESS_TOOLS, SUMMARY_SYSTEM, chunks, describeCall, eligible, errorLines, headTail, mergePrompt, overThreshold, render as renderCompressed, summaryPrompt } from './compress.ts'
 
 // Triad, Mode B (routed flat; see SPIKE.md). Only the orchestrator (main loop)
@@ -39,6 +41,10 @@ const KEEP_LOADED = new Set(['Agent', 'Read', 'Edit', 'Write', 'Bash', 'Glob', '
 
 let opts: Options = { ...DEFAULTS }
 let cwd = ''
+// The session's repos (option repos); the first is the start directory. Legion
+// tools work on the active one, which spend is charged to.
+let repos: Repo[] = []
+let activeRoot = ''
 let sessionId = ''
 let ledger: Ledger = emptyLedger()
 const roles: Record<string, Role> = {}
@@ -68,6 +74,7 @@ let seq = 0
 // override (opus personas, keyed by spawn description), and answers that came
 // before anyone waited for them.
 const scopes: Record<string, Scope> = {}
+const scopeRoot: Record<string, string> = {}
 const scopeLog: Record<string, { files: Set<string>; warnings: string[] }> = {}
 const modelFor: Record<string, string> = {}
 const finished: Record<string, string> = {}
@@ -145,10 +152,26 @@ async function publish($: any) {
 
 // Spending budget: one notice at 80%, and at the limit a note to every agent
 // still running (new spawns and workflow steps are refused from then on).
-// What earlier sessions spent on this project (.planning/SPEND.json), read at start.
-let earlier = 0
-let spendWritten = -1
-const projectSpent = () => earlier + spentOf(ledger)
+// What earlier sessions spent on each repo's project (.planning/SPEND.json), read
+// at start. This session's spend is charged to the active repo: the one the last
+// Legion tool worked on (the start directory until then).
+const earlierBy: Record<string, number> = {}
+const spentBy: Record<string, number> = {}
+const spendWritten: Record<string, number> = {}
+let spendMark = 0
+function charge() {
+  const now = spentOf(ledger)
+  if (activeRoot) spentBy[activeRoot] = (spentBy[activeRoot] ?? 0) + now - spendMark
+  spendMark = now
+}
+const sessionSpentOn = (root: string) => (spentBy[root] ?? 0) + (root === activeRoot ? spentOf(ledger) - spendMark : 0)
+const projectSpent = () => (earlierBy[activeRoot] ?? 0) + sessionSpentOn(activeRoot)
+async function activate($: any, root: string) {
+  if (root === activeRoot) return
+  charge()
+  activeRoot = root
+  if (earlierBy[root] === undefined) earlierBy[root] = earlierSpend(parseSpend(await ioOf($, root).read(SPEND_FILE)), sessionId)
+}
 const budget = () => bindingBudget(spentOf(ledger), opts.maxSpend, projectSpent(), opts.maxProjectSpend)
 const budgetLevel = () => budget().level
 // Brings this session's line in SPEND.json up to date (once a project exists; to
@@ -157,15 +180,19 @@ const budgetLevel = () => budget().level
 // report, a few cents) are left out of the file; within the session the budget
 // counts every request.
 async function recordSpend($: any) {
-  const spent = Math.round(spentOf(ledger) * 100) / 100
-  if (!sessionId || spent === spendWritten) return
-  const io = ioOf($)
-  const text = await io.read(SPEND_FILE)
-  if (text === undefined && (await io.read('.planning/ROADMAP.md')) === undefined) return
-  const f = parseSpend(text)
-  earlier = earlierSpend(f, sessionId)
-  f.sessions[sessionId] = { usd: spent, at: new Date().toISOString() }
-  try { await io.write(SPEND_FILE, JSON.stringify(f, null, 2) + '\n'); spendWritten = spent } catch { /* next step tries again */ }
+  if (!sessionId) return
+  charge()
+  for (const root of Object.keys(spentBy)) {
+    const spent = Math.round(spentBy[root]! * 100) / 100
+    if (spent === spendWritten[root]) continue
+    const io = ioOf($, root)
+    const text = await io.read(SPEND_FILE)
+    if (text === undefined && (await io.read('.planning/ROADMAP.md')) === undefined) continue
+    const f = parseSpend(text)
+    earlierBy[root] = earlierSpend(f, sessionId)
+    f.sessions[sessionId] = { usd: spent, at: new Date().toISOString() }
+    try { await io.write(SPEND_FILE, JSON.stringify(f, null, 2) + '\n'); spendWritten[root] = spent } catch { /* next step tries again */ }
+  }
 }
 // What each plan, build and review step cost, kept in the plugin store across
 // projects (the last STEPS_KEPT), so estimates scale to the user's own runs.
@@ -177,11 +204,12 @@ let planMark: number | undefined
 async function recordStepUsd($: any, step: StepKind, phase: number | undefined, usd: number) {
   if (!sessionId || !(usd > 0)) return
   try {
-    const shape = await phaseShape(ioOf($), phase, opts.lightPlans)
+    const root = activeRoot || cwd
+    const shape = await phaseShape(ioOf($, root), phase, opts.lightPlans)
     if (!shape?.plans) return
     const all = ((await $.store.get(STEPS_KEY)) as StepRecord[] | undefined) ?? []
-    const rec: StepRecord = { project: cwd, session: sessionId, phase: shape.phase, step, plans: shape.plans, opusPlans: shape.opusPlans, light: shape.light, ...(opts.allOpus ? { allOpus: true } : {}), usd: Math.round(usd * 10000) / 10000, at: new Date().toISOString() }
-    const i = all.findIndex(x => x.project === cwd && x.session === sessionId && x.phase === rec.phase && x.step === step)
+    const rec: StepRecord = { project: root, session: sessionId, phase: shape.phase, step, plans: shape.plans, opusPlans: shape.opusPlans, light: shape.light, ...(opts.allOpus ? { allOpus: true } : {}), usd: Math.round(usd * 10000) / 10000, at: new Date().toISOString() }
+    const i = all.findIndex(x => x.project === root && x.session === sessionId && x.phase === rec.phase && x.step === step)
     // Planning is measured from its start, so its line is replaced; a resumed
     // build or review adds to the line.
     if (i < 0) all.push(rec)
@@ -243,15 +271,21 @@ async function noteUi($: any, agentId: string | undefined, paths: string[], at?:
 // UI files a Bash command changed (a script, sed, a generator) are found from git's changed and
 // untracked UI files, with mtime and size, before and after the command. Outside a git repository
 // this finds nothing; coders' Bash edits are still caught by their reply's changes: list.
+// Each repo of the session is looked at; files in the start directory are keyed by
+// their relative path, others by their full path.
 async function uiSnapshot($: any): Promise<Map<string, string> | undefined> {
-  const r = await ioOf($).run(['git', 'ls-files', '-m', '-o', '--exclude-standard', '-z'], { timeoutMs: 10_000 })
-  if (r.exitCode !== 0) return undefined
-  const snap = new Map<string, string>()
-  for (const p of uiListed(r.stdout)) {
-    try {
-      const st: any = await $.fs.stat(`${cwd}/${p}`)
-      snap.set(p, `${st.mtimeMs}:${st.size}`)
-    } catch { snap.set(p, 'gone') }
+  let snap: Map<string, string> | undefined
+  for (const root of repos.length ? repos.map(x => x.root) : [cwd]) {
+    const r = await ioOf($, root).run(['git', 'ls-files', '-m', '-o', '--exclude-standard', '-z'], { timeoutMs: 10_000 }).catch(() => undefined)
+    if (!r || r.exitCode !== 0) continue
+    snap ??= new Map<string, string>()
+    for (const p of uiListed(r.stdout)) {
+      const key = root === cwd ? p : `${root}/${p}`
+      try {
+        const st: any = await $.fs.stat(`${root}/${p}`)
+        snap.set(key, `${st.mtimeMs}:${st.size}`)
+      } catch { snap.set(key, 'gone') }
+    }
   }
   return snap
 }
@@ -415,12 +449,12 @@ async function longRun($: any, root: string, commands: string[], label: string):
   return results
 }
 
-function agentsOf($: any, log: (line: string) => void = () => {}): Agents {
+function agentsOf($: any, log: (line: string) => void = () => {}, root = cwd): Agents {
   return {
     maxParallel: opts.maxCoders,
     async run(o) {
       const { persona, label, timeoutMs } = o
-      const prep = await prepareRun(ioOf($), persona, o.brief, o.scope)
+      const prep = await prepareRun(ioOf($, root), persona, o.brief, o.scope)
       if ('deny' in prep) {
         log(`${label}: not started (${prep.deny})`)
         return { deny: prep.deny }
@@ -432,7 +466,12 @@ function agentsOf($: any, log: (line: string) => void = () => {}): Agents {
       const brief = writes && opts.lean !== 'off' ? `${prep.brief}\n\n${leanBrief(opts.lean)}` : prep.brief
       const description = `${LEGION_MARK}${label} #${++seq}`
       if (persona.tier === 'opus') modelFor[description] = 'opus'
-      const s: any = await $.agent.spawn({ subagentType: helper ? HELPER_TYPE : persona.tier === 'opus' ? 'triad:triad-opus-coder' : 'triad:triad-coder', prompt: brief, description, model: helper ? 'haiku' : persona.tier === 'opus' ? 'opus' : 'sonnet' })
+      // An agent working another repo's plan runs in that repo.
+      const where = { cwd: root }
+      const args = { subagentType: helper ? HELPER_TYPE : persona.tier === 'opus' ? 'triad:triad-opus-coder' : 'triad:triad-coder', prompt: root !== cwd ? `${brief}\n\nRepo: ${root}. Plan paths are relative to it; work there (cd ${root}).` : brief, description, model: helper ? 'haiku' : persona.tier === 'opus' ? 'opus' : 'sonnet' }
+      let s: any = root === cwd ? await $.agent.spawn(args) : await $.agent.spawn({ ...args, ...where }).catch((err: unknown) => ({ deny: String(err) }))
+      // A directory the launch refuses: the agent starts in the session's, its brief naming the repo.
+      if (!s?.agentId && root !== cwd) s = await $.agent.spawn(args).catch((err: unknown) => ({ deny: String(err) }))
       delete modelFor[description]
       if (!s?.agentId) {
         log(`${label}: not started (${s?.deny ?? JSON.stringify(s)})`)
@@ -441,6 +480,7 @@ function agentsOf($: any, log: (line: string) => void = () => {}): Agents {
       const id: string = s.agentId
       log(`${label}: agent ${id} started`)
       scopes[id] = scope
+      scopeRoot[id] = root
       scopeLog[id] ??= { files: new Set(), warnings: [] }
       try {
         const answer = await waitForAnswer($, id, timeoutMs ?? LEGION_WAIT)
@@ -477,8 +517,13 @@ function agentsOf($: any, log: (line: string) => void = () => {}): Agents {
 // what it is doing (a remote session that looked idle has been stopped mid-build).
 const HEARTBEAT = 5 * 60_000
 const LONG_TOOLS = new Set(['build_phase', 'review_phase', 'persona_run', 'polish', 'ship'])
-async function legionTool($: any, name: string, input: any): Promise<string> {
-  const io = ioOf($)
+async function legionTool($: any, name: string, rawInput: any): Promise<string> {
+  const picked = pickRepo(repos.length ? repos : [{ name: 'repo', root: cwd }], rawInput ?? {})
+  if ('error' in picked) return `triad: ${picked.error}`
+  const { repo, input } = picked
+  await activate($, repo.root)
+  const io = ioOf($, repo.root)
+  const root = repo.root
   // Progress goes to .triad/legion.log (tail -f it during a long build).
   const lines: string[] = []
   const long = LONG_TOOLS.has(name)
@@ -487,7 +532,7 @@ async function legionTool($: any, name: string, input: any): Promise<string> {
     void $.fs.write(`${cwd}/.triad/legion.log`, lines.join('\n') + '\n').catch(() => {})
     if (long) try { $.ui.log(`triad ${name}: ${line}`); $.ui.status(`triad ${name}: ${line}`.slice(0, 200)) } catch { /* the log file has it */ }
   }
-  if (!long) return legionStep($, io, name, input, log)
+  if (!long) return legionStep($, io, name, input, log, root)
   progress = log
   const t0 = Date.now()
   let beat: { cancel(): void } | undefined
@@ -497,7 +542,7 @@ async function legionTool($: any, name: string, input: any): Promise<string> {
     })
   } catch { beat = undefined }
   try {
-    return await legionStep($, io, name, input, log)
+    return await legionStep($, io, name, input, log, root)
   } finally {
     try { beat?.cancel() } catch { /* already gone */ }
     try { $.ui.status(undefined) } catch { /* best effort */ }
@@ -505,11 +550,11 @@ async function legionTool($: any, name: string, input: any): Promise<string> {
   }
 }
 
-async function legionStep($: any, io: Io, name: string, input: any, log: (line: string) => void): Promise<string> {
+async function legionStep($: any, io: Io, name: string, input: any, log: (line: string) => void, root = cwd): Promise<string> {
   await loadCustomPersonas(io).catch(() => [])
   if (EXTENDED.has(name)) {
     const registry = async () => ioOf($, `${String((await $.env.get('HOME')) ?? '~')}/.claude/legion`)
-    return extendedTool(io, { agents: () => agentsOf($, log), ioAt: root => ioOf($, root), registry, schedule: (ms, fn) => { $.clock.after(ms, fn) }, notify: text => { void $.prompt.submit({ text }) } }, name, input)
+    return extendedTool(io, { agents: () => agentsOf($, log, root), ioAt: root => ioOf($, root), registry, schedule: (ms, fn) => { $.clock.after(ms, fn) }, notify: text => { void $.prompt.submit({ text }) } }, name, input)
   }
   switch (name) {
     case 'planning_status': {
@@ -520,18 +565,36 @@ async function legionStep($: any, io: Io, name: string, input: any, log: (line: 
         opts.maxProjectSpend > 0 ? `$${projectSpent().toFixed(2)} of $${opts.maxProjectSpend.toFixed(2)} spent on the project (maxProjectSpend)` : '',
       ].filter(Boolean)
       const spend = lines.length ? `\nBudget: ${lines.join('; ')}${b.level === 'over' ? `: ${b.option} reached, stop` : ''}.` : ''
-      return `${await statusText(io)}\n\nValidate: ${v.text}\n${controlModeLine(await controlMode(io))}\n${await processLine(io, opts.lightPlans)}${spend}${opts.notify ? '' : '\nNotify: off (option notify).'}\nLean: ${opts.lean} (option lean)${opts.lean === 'ultra' ? ': planning cuts scope the goal does not justify' : ''}.`
+      return `${repos.length > 1 ? `Repo ${repos.find(r => r.root === root)?.name ?? root} (${root})\n` : ''}${await statusText(io)}\n\nValidate: ${v.text}\n${controlModeLine(await controlMode(io))}\n${await processLine(io, opts.lightPlans)}${spend}${opts.notify ? '' : '\nNotify: off (option notify).'}\nLean: ${opts.lean} (option lean)${opts.lean === 'ultra' ? ': planning cuts scope the goal does not justify' : ''}.`
     }
     case 'estimate': return (await estimate(io, { lightPlans: opts.lightPlans, allOpus: opts.allOpus, history: (await $.store.get(STEPS_KEY)) as StepRecord[] | undefined })).text
     case 'project_init': return projectInit(io, input)
     case 'plan_write': return planWrite(io, input)
     case 'plan_check': return planCheck(io, Number(input.phase))
     case 'persona_brief': return personaRank(io, input)
-    case 'build_phase': return buildRun(io, agentsOf($, log), input, log)
-    case 'persona_run': return renderPersonaRuns(await runPersonas(io, agentsOf($, log), input, log))
-    case 'review_phase': return (await review(io, agentsOf($, log), { phase: input.phase, mode: input.mode, intent: input.intent, lightPlans: opts.lightPlans, fixMinor: opts.fixMinor, lean: opts.lean, log })).text
+    case 'build_phase': return buildRun(io, agentsOf($, log, root), input, log)
+    case 'persona_run': return renderPersonaRuns(await runPersonas(io, agentsOf($, log, root), input, log))
+    case 'review_phase': return (await review(io, agentsOf($, log, root), { phase: input.phase, mode: input.mode, intent: input.intent, lightPlans: opts.lightPlans, fixMinor: opts.fixMinor, lean: opts.lean, log })).text
   }
   return `unknown tool ${name}`
+}
+
+// The session's repos from option repos (`auto`: sibling folders with a .planning/ project).
+async function loadRepos($: any): Promise<Repo[]> {
+  const spec = String(opts.repos ?? '')
+  let siblings: string[] = []
+  if (/(^|[,\n])\s*auto\s*($|[,\n])/i.test(spec)) {
+    const parent = cwd.replace(/\/[^/]+\/?$/, '') || '/'
+    try {
+      for (const x of (await $.fs.list(parent)) as any[]) {
+        if (x.kind !== 'dir' || `${parent}/${x.name}` === cwd || x.name.startsWith('.')) continue
+        if (await $.fs.stat(`${parent}/${x.name}/.planning/PROJECT.md`).catch(() => undefined)) siblings.push(`${parent}/${x.name}`)
+      }
+    } catch { siblings = [] }
+  }
+  const { repos: list, errors } = parseRepos(spec, cwd, siblings)
+  for (const err of errors) try { $.ui.log(`triad: option repos: ${err}`) } catch { /* best effort */ }
+  return list
 }
 
 export const register: Register = (on, options) => {
@@ -548,8 +611,16 @@ export const register: Register = (on, options) => {
     sessionId = await $.session.id()
     ledger = { ...emptyLedger(), ...((await $.store.get(`ledger:${sessionId}`)) as Partial<Ledger> | undefined) }
     ledger.options = { ...opts }
-    earlier = earlierSpend(parseSpend(await ioOf($).read(SPEND_FILE)), sessionId)
-    await $.fs.write(`${cwd}/.triad/.gitignore`, '*\n')
+    repos = await loadRepos($)
+    activeRoot = cwd
+    // A resumed session's ledger is all charged to the start repo, as before.
+    for (const m of [spentBy, earlierBy, spendWritten]) for (const k of Object.keys(m)) delete m[k]
+    spendMark = 0
+    earlierBy[cwd] = earlierSpend(parseSpend(await ioOf($).read(SPEND_FILE)), sessionId)
+    for (const r of repos) {
+      if (r.root !== cwd && !(await $.fs.stat(r.root).catch(() => undefined))) continue
+      await $.fs.write(`${r.root}/.triad/.gitignore`, '*\n').catch(() => {})
+    }
     await $.tool.register({
       name: 'delegate_menial',
       description:
@@ -565,11 +636,15 @@ export const register: Register = (on, options) => {
       },
       isDeferred: false,
     })
-    for (const t of LEGION_TOOLS) await $.tool.register({ ...t, isDeferred: true })
+    for (const t of LEGION_TOOLS) {
+      // Several repos: every Legion tool takes the repo it works on.
+      const schema: any = repos.length > 1 ? { ...t.inputSchema, properties: { ...((t.inputSchema as any).properties ?? {}), repo: repoProperty(repos) } } : t.inputSchema
+      await $.tool.register({ ...t, inputSchema: schema, isDeferred: true })
+    }
     try {
       legionGuide = `${LEGION_GUIDE}\n\n${await loadKnowledgeIndex(ioOf($, $.plugin.root))}`
     } catch { legionGuide = LEGION_GUIDE }
-    await $.command.register({ name: 'triad', description: 'Triad agent tree, tokens and cost per tier; `pane` opens it as a live pane; `status` and `validate [--ci] [--fix]` for a Legion .planning/ project; `debt` lists shortcut: comments', argumentHint: '[pane | status | validate [--ci] [--fix] | debt]' })
+    await $.command.register({ name: 'triad', description: 'Triad agent tree, tokens and cost per tier; `pane` opens it as a live pane; `status` and `validate [--ci] [--fix]` for a Legion .planning/ project (`--repo NAME` for another repo); `repos` lists the session\'s repos; `debt` lists shortcut: comments', argumentHint: '[pane | status | validate [--ci] [--fix] | repos | debt] [--repo NAME]' })
     await publish($)
     if (opts.openPane) void $.ui.open({ id: PANE, title: 'Triad' })
     return r
@@ -580,7 +655,7 @@ export const register: Register = (on, options) => {
   on('prompt.section', { name: 'communication' }, async ($, e, next) => {
     const r = await next(e)
     ledger.contextInjections = (ledger.contextInjections ?? 0) + 1
-    return { text: (r.text ? r.text + '\n\n' : '') + ORCHESTRATOR_GUIDE + (opts.lean !== 'off' ? `\n\n${leanGuide(opts.lean)}` : '') }
+    return { text: (r.text ? r.text + '\n\n' : '') + ORCHESTRATOR_GUIDE + (opts.lean !== 'off' ? `\n\n${leanGuide(opts.lean)}` : '') + (repos.length > 1 ? `\n\n${reposGuide(repos)}` : '') }
   })
 
   // The Legion coordination rules and the command and persona index ride with
@@ -794,16 +869,19 @@ export const register: Register = (on, options) => {
     const input = e as unknown as { file_path?: string; notebook_path?: string }
     const target = input.file_path ?? input.notebook_path ?? ''
     const scope = id ? scopes[id] : undefined
+    // The repo whose rules apply: a plan agent's own, else the repo the file is in.
+    const wroot = (scope ? scopeRoot[id!] : repoOf(repos, target, cwd)?.root) ?? cwd
+    const rel = (path: string) => relIn(wroot, path)
     // Directory mappings (when the project has them) for Legion plan agents and coders.
-    const mapped = id && target && (scope || roles[id] === 'coder') ? await checkMapping(ioOf($), rel(target)) : { action: 'ok' as const }
+    const mapped = id && target && (scope || roles[id] === 'coder') ? await checkMapping(ioOf($, wroot), rel(target)) : { action: 'ok' as const }
     if (mapped.action !== 'ok') {
-      await logDecision(ioOf($), { agents: [id!], topic: 'directory-mapping', decision: mapped.action === 'deny' ? 'write denied' : 'write warned', reason: mapped.reason! })
+      await logDecision(ioOf($, wroot), { agents: [id!], topic: 'directory-mapping', decision: mapped.action === 'deny' ? 'write denied' : 'write warned', reason: mapped.reason! })
       if (mapped.action === 'deny') return { deny: `triad: ${mapped.reason}. Directory mappings are strict: write it there, or return blocked naming the path the task needs.` }
       if (scope && !scopeLog[id!]!.warnings.includes(mapped.reason!)) scopeLog[id!]!.warnings.push(mapped.reason!)
     }
     if (id && scope && target) {
       const d = checkWrite(rel(target), scope)
-      if (d.action !== 'allow') await logDecision(ioOf($), { agents: [id], topic: `write ${rel(target)}`, decision: d.action, reason: `${scope.planId} (${scope.mode}): ${d.reason ?? ''}` })
+      if (d.action !== 'allow') await logDecision(ioOf($, wroot), { agents: [id], topic: `write ${rel(target)}`, decision: d.action, reason: `${scope.planId} (${scope.mode}): ${d.reason ?? ''}` })
       if (d.action === 'deny') return { deny: 'triad: ' + d.reason }
       if (d.action !== 'allow' && d.reason && !scopeLog[id]!.warnings.includes(d.reason)) scopeLog[id]!.warnings.push(d.reason)
       const r: any = await next(e)
@@ -833,12 +911,14 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const cmd = String((e as any).command ?? '')
     if (!/\bgh\s+pr\s+create\b/.test(cmd)) return next(e)
-    const block = await preShipAudit(ioOf($), cmd)
+    // The repo the PR is for: a leading `cd DIR &&`, else the active repo.
+    const dir = cmd.match(/^\s*cd\s+(["']?)([^"'&;|]+?)\1\s*(?:&&|;)/)?.[2]
+    const block = await preShipAudit(ioOf($, (dir && repoOf(repos, dir, cwd)?.root) || activeRoot || cwd), cmd)
     return block ? { deny: `triad: ${block}` } : next(e)
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    const block = await preBuildCheck(ioOf($))
+    const block = await preBuildCheck(ioOf($, activeRoot || cwd))
     return block ? { deny: `triad: ${block}` } : next(e)
   }).catch(($, e, next) => next(e))
 
@@ -941,10 +1021,28 @@ export const register: Register = (on, options) => {
   }
 
   on('command.run', { command: 'triad' }, async ($, e) => {
-    const args = String(e.args ?? '').trim()
-    if (/^status\b/.test(args)) return { text: `${await statusText(ioOf($), { dryRun: /--dry-run\b/.test(args) })}\n${controlModeLine(await controlMode(ioOf($)))}` }
-    if (/^validate\b/.test(args)) return validateText(ioOf($), args)
-    if (/^debt\b/.test(args)) return { text: renderDebt(await scanDebt(ioOf($))) }
+    const { name, rest: args } = repoArg(String(e.args ?? '').trim())
+    const list = repos.length ? repos : [{ name: 'repo', root: cwd }]
+    const picked = pickRepo(list, name ? { repo: name } : {})
+    if ('error' in picked) return { text: `triad: ${picked.error}` }
+    const io = ioOf($, picked.repo.root)
+    const head = list.length > 1 ? `Repo ${picked.repo.name} (${picked.repo.root})\n` : ''
+    if (/^repos\b/.test(args)) {
+      const lines = await Promise.all(list.map(async (r, i) => {
+        const v = await validateText(ioOf($, r.root), '--ci').catch(() => ({ text: 'unreadable' }))
+        const st = await ioOf($, r.root).read('.planning/STATE.md')
+        const ph = st === undefined ? undefined : parseState(st)
+        const at = ph?.phase !== undefined ? `, phase ${ph.phase}${ph.total ? ` of ${ph.total}` : ''}${ph.status ? ` (${ph.status})` : ''}` : st === undefined ? ', no .planning/ project' : ''
+        return `- ${r.name}${i === 0 ? ' (default)' : ''}: ${r.root}${at}; ${v.text.split('\n')[0]}`
+      }))
+      return { text: `Repos in this session (option repos):\n${lines.join('\n')}${list.length > 1 ? '\nAdd --repo NAME to /triad status, /triad validate or a /triad:* command for another repo.' : ''}` }
+    }
+    if (/^status\b/.test(args)) return { text: `${head}${await statusText(io, { dryRun: /--dry-run\b/.test(args) })}\n${controlModeLine(await controlMode(io))}` }
+    if (/^validate\b/.test(args)) {
+      const v = await validateText(io, args)
+      return head ? { ...v, text: head + v.text } : v
+    }
+    if (/^debt\b/.test(args)) return { text: head + renderDebt(await scanDebt(io)) }
     await save($)
     if (/^pane\b/.test(args)) {
       await $.ui.open({ id: PANE, title: 'Triad' })

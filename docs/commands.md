@@ -224,6 +224,7 @@ These run in mod code with no model call, so they cost nothing.
 | `/triad pane` | Opens the same as a live pane that redraws as agents run. |
 | `/triad status [--dry-run]` | Dashboard for a `.planning/` project: phase, progress, the next command to run, and the control mode. `--dry-run` prints the checks and planned actions as a dry-run report instead. |
 | `/triad debt` | Lists every `shortcut:` comment (and Ponytail's older `ponytail:`) in the repo, by file, and tags the ones that name no point to revisit them `[no-trigger]`. `/triad status` shows the count; retro and milestone facts list the no-trigger ones. |
+| `/triad repos` | Lists the session's repos (option `repos`) with each project's phase and validation summary. In a session with several repos, `/triad status`, `/triad validate` and `/triad debt` take `--repo NAME`, and so does every `/triad:*` command. |
 | `/triad validate [--ci] [--fix]` | Schema and consistency checks of `.planning/`: plan frontmatter, STATE and ROADMAP agreement, persona names, settings and the authority matrix. Exit code 0 (pass), 1 (warnings) or 2 (failures); `--ci` prints only the summary line; `--fix` repairs what it safely can and lists the fixes. |
 
 ## Build authority
