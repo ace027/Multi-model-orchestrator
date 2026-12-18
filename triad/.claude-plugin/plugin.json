@@ -114,6 +114,12 @@
       "description": "An agent that changes a UI file (markup, styles, components, screens) is told to run the triad:ui-debug skill: load the UI in a browser at desktop and phone widths, read the console, look at screenshots and fix what the change broke. A coder's reply must report it in a ui: line or is sent back once.",
       "default": true
     },
+    "pushOnShip": {
+      "type": "boolean",
+      "title": "Push only when shipping",
+      "description": "In a Legion project, commits stay local until /triad:ship (or /triad:quick) pushes the branch and opens the PR, so CI runs once per shipped phase. Other pushes and PR changes are refused unless you ask for one. A stop check that asks for unpushed commits to be pushed no longer blocks; the commits are backed up to refs/triad-wip/<branch> on origin instead, which starts no CI run.",
+      "default": true
+    },
     "autoMap": {
       "type": "boolean",
       "title": "Refresh a stale codebase map before planning",

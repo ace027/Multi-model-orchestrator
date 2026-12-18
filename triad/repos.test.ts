@@ -4,6 +4,7 @@ import { parseRepos, pickRepo, relIn, repoArg, repoOf, reposGuide } from './hook
 import { planWrite, projectInit } from './hooks/legion/handlers.ts'
 import { mapBuild } from './hooks/legion/map.ts'
 import { refreshIfStale } from './hooks/legion/automap.ts'
+import { askedToPush, commandDir, onlyUnpushed, pushCommand, wipRef } from './hooks/push.ts'
 
 describe('repos option', () => {
   test('the start directory is always the first repo; entries are name=path or bare paths', () => {
@@ -65,13 +66,13 @@ function world(on: any, files: Record<string, string>, log: { writes: Record<str
     const out = run?.(e.argv, e.init?.cwd)
     return { value: { exitCode: e.argv[1] === 'diff' ? 1 : 0, stdout: typeof out === 'string' ? out : '', stderr: '' } }
   })
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_$: any, e: any) => { (log as any).shown?.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   on('prompt.section', (_$: any, e: any) => ({ text: e.text }))
   let n = 0
   on('agent.spawn', (_$: any, e: any) => { log.spawns.push(e); return { model: e.model, agentId: `agent${++n}` } })
 }
-const newLog = () => ({ writes: {} as Record<string, string>, spawns: [] as any[], tools: [] as any[], runs: [] as { argv: string[]; cwd: string }[] })
+const newLog = () => ({ writes: {} as Record<string, string>, spawns: [] as any[], tools: [] as any[], runs: [] as { argv: string[]; cwd: string }[], shown: [] as string[] })
 const start = ($: any) => $.session.start({ cwd: '/work/psa', surface: null, isInteractive: false })
 
 // A Legion project's files at a root, from projectInit on an in-memory repo.
@@ -306,5 +307,88 @@ describe('refreshIfStale', () => {
     expect(note).toMatch(/^Codebase map was stale \(source changed since the map\): its data sections were rebuilt in code before this step \(option autoMap\), narrative sections kept\. Codebase map refreshed/)
     expect(io.commits).toEqual([])
     expect(await refreshIfStale(io)).toBeUndefined()
+  })
+})
+
+describe('option pushOnShip', () => {
+  test('helpers: push commands, the directory, asks and the stop check', () => {
+    expect(pushCommand('git push -u origin feat')).toBe(true)
+    expect(pushCommand('cd ../rmm && git -C . push --force-with-lease')).toBe(true)
+    expect(pushCommand('gh pr create --fill')).toBe(true)
+    expect(pushCommand('git commit -m "push the button"')).toBe(false)
+    expect(pushCommand('git status && git log --oneline')).toBe(false)
+    expect(commandDir('cd /work/rmm && git push')).toBe('/work/rmm')
+    expect(commandDir('git -C ../rmm push')).toBe('../rmm')
+    expect(askedToPush('push it and open a PR')).toBe(true)
+    expect(askedToPush('continue with phase 2')).toBe(false)
+    expect(onlyUnpushed("There are 3 unpushed commit(s) on branch 'feat'. Please push these changes to the remote repository.")).toBe(true)
+    expect(onlyUnpushed('There are uncommitted changes in the repository. Please commit and push these changes to the remote branch.')).toBe(false)
+    expect(wipRef('feat/x y')).toBe('refs/triad-wip/feat/x-y')
+  })
+
+  async function legionWorld(on: any, log: ReturnType<typeof newLog>) {
+    const files = await project('PSA', '/work/psa')
+    world(on, files, log, argv => {
+      if (argv[0] === 'git' && argv[1] === 'branch') return 'feat\n'
+      if (argv[0] === 'git' && argv[1] === 'rev-parse') return 'abc123\n'
+    })
+    on('prompt.submit', (_$: any, e: any) => ({ text: e.text, context: e.context }))
+    on('tool.call', () => ({ result: 'ok' }) as any)
+  }
+  const push = ($: any, command: string, agentId?: string) => $.tool.call({ tool: 'Bash', command, ...(agentId ? { agentId } : {}) } as any) as Promise<any>
+
+  test('in a Legion project a push waits for /triad:ship, unless the person asks for one; agents never push', async ($, on) => {
+    const log = newLog()
+    await legionWorld(on, log)
+    await start($)
+    await $.prompt.submit({ text: '/triad:build 2' } as any)
+    expect((await push($, 'git push -u origin feat')).deny).toMatch(/commits stay local until \/triad:ship/)
+    expect((await push($, 'gh pr create --fill')).deny).toMatch(/pushOnShip/)
+    const pr: any = await $.tool.call({ tool: 'mcp__github__create_pull_request', owner: 'o', repo: 'r' } as any)
+    expect(pr.deny).toMatch(/pushOnShip/)
+    expect((await push($, 'git commit -m "wip"')).deny).toBeUndefined()
+    await $.prompt.submit({ text: '/triad:ship 2' } as any)
+    expect((await push($, 'git push -u origin feat')).deny).toBeUndefined()
+    await $.prompt.submit({ text: 'looks good, push it' } as any)
+    expect((await push($, 'git push')).deny).toBeUndefined()
+    const c = await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'a', description: 'a' })
+    expect((await push($, 'git push', c.agentId)).deny).toMatch(/agents never push/)
+  })
+
+  test('outside a Legion project, or with pushOnShip off, pushes go through', { options: { pushOnShip: false } }, async ($, on) => {
+    const log = newLog()
+    await legionWorld(on, log)
+    await start($)
+    await $.prompt.submit({ text: '/triad:build 2' } as any)
+    expect((await push($, 'git push')).deny).toBeUndefined()
+  })
+
+  test('a plain repo: no guard', async ($, on) => {
+    const log = newLog()
+    world(on, {}, log)
+    on('tool.call', () => ({ result: 'ok' }) as any)
+    await start($)
+    expect((await push($, 'git push')).deny).toBeUndefined()
+  })
+
+  test('the stop check asking to push no longer blocks; the commits are backed up off the branch', async ($, on) => {
+    const log = newLog()
+    await legionWorld(on, log)
+    let block = "There are 2 unpushed commit(s) on branch 'feat'. Please push these changes to the remote repository."
+    on('classic.Stop', () => ({ block }))
+    const shown = log.shown
+    await start($)
+    await $.prompt.submit({ text: '/triad:build 2' } as any)
+    const r: any = await $.classic.Stop({ stop_hook_active: false } as any)
+    expect(r.block).toBeUndefined()
+    expect(log.runs.some(x => x.argv.join(' ') === 'git push -q --no-verify origin +HEAD:refs/triad-wip/feat')).toBe(true)
+    await new Promise(res => setTimeout(res, 20))
+    expect(shown.some(l => /commits stay local until \/triad:ship .*backed up at refs\/triad-wip\/feat \(off the branch: no CI run\)/.test(l))).toBe(true)
+    // Uncommitted work still blocks; so does a push the person asked for.
+    block = 'There are uncommitted changes in the repository. Please commit and push these changes to the remote branch.'
+    expect(((await $.classic.Stop({ stop_hook_active: false } as any)) as any).block).toMatch(/uncommitted/)
+    block = "There are 2 unpushed commit(s) on branch 'feat'. Please push these changes to the remote repository."
+    await $.prompt.submit({ text: '/triad:ship 2' } as any)
+    expect(((await $.classic.Stop({ stop_hook_active: false } as any)) as any).block).toMatch(/unpushed/)
   })
 })
