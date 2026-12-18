@@ -2,6 +2,8 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import { memIo } from './testkit.ts'
 import { parseRepos, pickRepo, relIn, repoArg, repoOf, reposGuide } from './hooks/repos.ts'
 import { planWrite, projectInit } from './hooks/legion/handlers.ts'
+import { mapBuild } from './hooks/legion/map.ts'
+import { refreshIfStale } from './hooks/legion/automap.ts'
 
 describe('repos option', () => {
   test('the start directory is always the first repo; entries are name=path or bare paths', () => {
@@ -226,5 +228,83 @@ describe('a session with two repos', () => {
     expect(files['/work/psa/.planning/codebase/integration-rmm.md']).toMatch(/\| GET \| `\/api\/alerts` \| `src\/rmm.ts:2` \|/)
     const bad: any = await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'b2', action: 'bridge', server: 'crm' } as any)
     expect(bad.result).toMatch(/no repo named "crm"/)
+  })
+})
+
+describe('option autoMap', () => {
+  // A PSA repo whose map was built, then the source changed.
+  async function staleMap(files: Record<string, string>) {
+    const io = Object.assign(memIo({ 'package.json': '{"name":"psa"}', 'src/a.ts': 'export const a = 1\n' }), { root: '/work/psa' })
+    await mapBuild(io)
+    io.files.set('src/b.ts', 'export const b = 2\n')
+    for (const [k, v] of io.files) files[`/work/psa/${k}`] = v
+    Object.assign(files, await project('PSA', '/work/psa'))
+  }
+  const lsFiles = (files: Record<string, string>) => (argv: string[], cwd?: string) => {
+    if (argv[0] === 'bash' && /git ls-files -co/.test(argv[2] ?? '') && cwd) return Object.keys(files).filter(k => k.startsWith(cwd + '/')).map(k => k.slice(cwd.length + 1)).join('\n')
+    if (argv[0] === 'git' && argv[1] === 'ls-files') return '.planning/CODEBASE.md\n' // the map is kept in git
+  }
+
+  test('a planning command rebuilds a stale map once, before its first planning tool, and commits it', async ($, on) => {
+    const log = newLog()
+    const files: Record<string, string> = {}
+    await staleMap(files)
+    world(on, files, log, lsFiles(files))
+    on('prompt.submit', (_$: any, e: any) => ({ text: e.text, context: e.context }))
+    await start($)
+    // Not a planning command: nothing is checked.
+    const before: any = await $.tool.call({ tool: 'mcp__triad__planning_status', tool_use_id: 's0' } as any)
+    expect(before.result).not.toContain('Codebase map was')
+    await $.prompt.submit({ text: '/triad:plan 1' } as any)
+    const first: any = await $.tool.call({ tool: 'mcp__triad__planning_status', tool_use_id: 's1' } as any)
+    expect(first.result).toMatch(/^Codebase map was stale \([^)]*source changed since the map\): its data sections were rebuilt in code before this step \(option autoMap\), narrative sections kept; committed\./)
+    expect(files['/work/psa/.planning/CODEBASE.md']).toContain('src/b.ts')
+    expect(log.runs.some(r => r.argv[0] === 'git' && r.argv[1] === 'commit' && /docs\(triad\): refresh codebase map/.test(r.argv.join(' ')))).toBe(true)
+    const second: any = await $.tool.call({ tool: 'mcp__triad__planning_status', tool_use_id: 's2' } as any)
+    expect(second.result).not.toContain('Codebase map was')
+  })
+
+  test('a dry run, the map command itself and autoMap off leave the map alone', { options: { autoMap: false } }, async ($, on) => {
+    const log = newLog()
+    const files: Record<string, string> = {}
+    await staleMap(files)
+    const old = files['/work/psa/.planning/CODEBASE.md']
+    world(on, files, log, lsFiles(files))
+    on('prompt.submit', (_$: any, e: any) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: '/triad:plan 1' } as any)
+    const r: any = await $.tool.call({ tool: 'mcp__triad__planning_status', tool_use_id: 's' } as any)
+    expect(r.result).not.toContain('Codebase map was')
+    expect(files['/work/psa/.planning/CODEBASE.md']).toBe(old)
+  })
+
+  test('autoMap on: a dry run and a map check do not rebuild', async ($, on) => {
+    const log = newLog()
+    const files: Record<string, string> = {}
+    await staleMap(files)
+    const old = files['/work/psa/.planning/CODEBASE.md']
+    world(on, files, log, lsFiles(files))
+    on('prompt.submit', (_$: any, e: any) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: '/triad:plan 1 --dry-run' } as any)
+    expect(((await $.tool.call({ tool: 'mcp__triad__planning_status', tool_use_id: 'a' } as any)) as any).result).not.toContain('Codebase map was')
+    await $.prompt.submit({ text: '/triad:plan 1' } as any)
+    const check: any = await $.tool.call({ tool: 'mcp__triad__map', tool_use_id: 'c', action: 'check' } as any)
+    expect(check.result).toMatch(/status: stale/)
+    expect(files['/work/psa/.planning/CODEBASE.md']).toBe(old)
+  })
+})
+
+describe('refreshIfStale', () => {
+  test('no map: nothing; a fresh map: nothing; an untracked stale map: rebuilt, not committed', async () => {
+    const io = memIo({ 'package.json': '{"name":"x"}', 'src/a.ts': 'export const a = 1\n' })
+    expect(await refreshIfStale(io)).toBeUndefined()
+    await mapBuild(io)
+    expect(await refreshIfStale(io)).toBeUndefined()
+    io.files.set('src/b.ts', 'export const b = 2\n')
+    const note = await refreshIfStale(io)
+    expect(note).toMatch(/^Codebase map was stale \(source changed since the map\): its data sections were rebuilt in code before this step \(option autoMap\), narrative sections kept\. Codebase map refreshed/)
+    expect(io.commits).toEqual([])
+    expect(await refreshIfStale(io)).toBeUndefined()
   })
 })

@@ -23,6 +23,7 @@ import { preBuildCheck, preShipAudit } from './legion/gates.ts'
 import type { Io, RunResult } from './legion/io.ts'
 import type { Agents } from './legion/build.ts'
 import { parseState } from './legion/planning.ts'
+import { refreshIfStale } from './legion/automap.ts'
 import { absPath, baseName, pickRepo, relIn, repoArg, repoOf, repoProperty, reposGuide, parseRepos, type Repo } from './repos.ts'
 import { COMPRESS_TOOLS, SUMMARY_SYSTEM, chunks, describeCall, eligible, errorLines, headTail, mergePrompt, overThreshold, render as renderCompressed, summaryPrompt } from './compress.ts'
 
@@ -75,6 +76,16 @@ let seq = 0
 // before anyone waited for them.
 const scopes: Record<string, Scope> = {}
 const scopeRoot: Record<string, string> = {}
+// Option autoMap: repos whose codebase map is checked (and rebuilt if stale) by the
+// next planning tool call. Set when a planning command starts and after a build
+// changes the source; "*" stands for every repo.
+const mapDue = new Set<string>()
+const MAP_COMMANDS = /^\/triad:(plan|quick|spec|auto)\b/
+const MAP_SKILLS = new Set(['triad:plan', 'triad:quick', 'triad:spec', 'triad:auto'])
+// Tools that do not read the map for planning: the map itself and the long runs.
+const NO_MAP_CHECK = new Set(['map', 'build_phase', 'review_phase', 'persona_run', 'polish', 'ship', 'estimate', 'dry_run', 'intent'])
+// Inside /triad:auto a build changes the source before the next phase is planned.
+let autoRun = false
 const scopeLog: Record<string, { files: Set<string>; warnings: string[] }> = {}
 const modelFor: Record<string, string> = {}
 const finished: Record<string, string> = {}
@@ -537,6 +548,21 @@ async function legionTool($: any, name: string, rawInput: any): Promise<string> 
   await activate($, repo.root)
   const io = ioOf($, repo.root)
   const root = repo.root
+  // A stale codebase map is rebuilt before planning reads it.
+  let mapNote = ''
+  if (opts.autoMap && !NO_MAP_CHECK.has(name) && (mapDue.has('*') || mapDue.has(root))) {
+    if (mapDue.has('*')) { mapDue.delete('*'); for (const r of repos.length ? repos : [{ root: cwd }]) if (r.root !== root) mapDue.add(r.root) }
+    mapDue.delete(root)
+    const note = await refreshIfStale(io).catch((err: unknown) => `The codebase map check failed: ${err instanceof Error ? err.message : String(err)}`)
+    if (note) mapNote = `${note}\n\n`
+  }
+  const result = await legionRun($, io, name, input, root)
+  // In /triad:auto a build or review changed the source: the next phase's planning checks the map again.
+  if (autoRun && (name === 'build_phase' || name === 'review_phase' || name === 'polish')) mapDue.add(root)
+  return mapNote + result
+}
+
+async function legionRun($: any, io: Io, name: string, input: any, root: string): Promise<string> {
   // Progress goes to .triad/legion.log (tail -f it during a long build).
   const lines: string[] = []
   const long = LONG_TOOLS.has(name)
@@ -681,6 +707,10 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     if (!/^\/triad:/.test(e.text.trimStart())) return next(e)
     if (/^\/triad:plan\b/.test(e.text.trimStart())) planMark = spentOf(ledger)
+    // A dry run writes nothing, the map included.
+    const text = e.text.trimStart()
+    autoRun = /^\/triad:auto\b/.test(text)
+    if (MAP_COMMANDS.test(text) && !/--dry-run\b/.test(text)) mapDue.add('*')
     return next({ ...e, context: [...(e.context ?? []), legionGuide] })
   })
 
@@ -973,6 +1003,10 @@ export const register: Register = (on, options) => {
   // Planning's cost runs from here to its last plan_write or plan_check.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     if (!e.agentId && (e as any).skill === 'triad:plan') planMark = spentOf(ledger)
+    if (!e.agentId && MAP_SKILLS.has((e as any).skill) && !/--dry-run\b/.test(String((e as any).args ?? ''))) {
+      mapDue.add('*')
+      autoRun = (e as any).skill === 'triad:auto'
+    }
     // Subagents have the Skill tool for ui-debug only; the /triad:* workflow stays with the orchestrator.
     if (e.agentId && roles[e.agentId] && (e as any).skill !== UI_SKILL) return { deny: `triad: an agent may run only the ${UI_SKILL} skill.` }
     // A ui-debug run covers the UI written so far; a later UI write reminds again.

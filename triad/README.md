@@ -139,6 +139,7 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `notify` | true | When `/triad:auto` finishes or stops, send one push notification line: how far it got, why it stopped, the spend. Needs push notifications on in Claude Code. |
 | `uiDebug` | true | Agents that change UI files run the `triad:ui-debug` browser check; coders report it in a `ui:` line (see UI debugging). |
 | `lean` | full | The smallest complete change (see Lean): `off`, `lite`, `full` or `ultra`. |
+| `autoMap` | true | Before planning (`/triad:plan`, `/triad:quick`, `/triad:spec`, `/triad:auto`, and in `/triad:auto` after each build), a codebase map whose source changed or that is over 30 days old has its data sections rebuilt in code, with no model call. Narrative sections are kept; a map kept in git is committed again. |
 | `repos` | (empty) | Other repos this session works on, each with its own `.planning/` project: `name=path` entries, comma separated, or `auto` (see Several repos). |
 | `openPane` | false | Open the Triad pane at session start. A pane opened this way seats from 144 terminal columns; `/triad pane` opens it at any width. |
 
@@ -171,4 +172,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.3.0.
+Version 1.4.0.
