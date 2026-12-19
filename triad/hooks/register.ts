@@ -23,6 +23,8 @@ import { preBuildCheck, preShipAudit } from './legion/gates.ts'
 import type { Io, RunResult } from './legion/io.ts'
 import type { Agents } from './legion/build.ts'
 import { parseState } from './legion/planning.ts'
+import { refreshIfStale } from './legion/automap.ts'
+import { AGENT_PUSH_DENIED, PUSH_DENIED, SHIP_COMMAND, SHIP_SKILLS, askedToPush, commandDir, onlyUnpushed, pushCommand, wipRef } from './push.ts'
 import { absPath, baseName, pickRepo, relIn, repoArg, repoOf, repoProperty, reposGuide, parseRepos, type Repo } from './repos.ts'
 import { COMPRESS_TOOLS, SUMMARY_SYSTEM, chunks, describeCall, eligible, errorLines, headTail, mergePrompt, overThreshold, render as renderCompressed, summaryPrompt } from './compress.ts'
 
@@ -75,6 +77,21 @@ let seq = 0
 // before anyone waited for them.
 const scopes: Record<string, Scope> = {}
 const scopeRoot: Record<string, string> = {}
+// Option autoMap: repos whose codebase map is checked (and rebuilt if stale) by the
+// next planning tool call. Set when a planning command starts and after a build
+// changes the source; "*" stands for every repo.
+const mapDue = new Set<string>()
+const MAP_COMMANDS = /^\/triad:(plan|quick|spec|auto)\b/
+const MAP_SKILLS = new Set(['triad:plan', 'triad:quick', 'triad:spec', 'triad:auto'])
+// Tools that do not read the map for planning: the map itself and the long runs.
+const NO_MAP_CHECK = new Set(['map', 'build_phase', 'review_phase', 'persona_run', 'polish', 'ship', 'estimate', 'dry_run', 'intent'])
+// Inside /triad:auto a build changes the source before the next phase is planned.
+let autoRun = false
+// Option pushOnShip: whether the current turn may push (a ship command, or the
+// person asked for a push), and the last backup of unpushed commits.
+let pushOk = false
+let wipFailed = false
+let wipSaved = ''
 const scopeLog: Record<string, { files: Set<string>; warnings: string[] }> = {}
 const modelFor: Record<string, string> = {}
 const finished: Record<string, string> = {}
@@ -109,7 +126,8 @@ You hold the agents-orchestrator role yourself; that persona is never spawned. T
   - advisory: read-only; agents return suggestions, nothing is committed.
   - autonomous: checks only warn and log; confirmation gates are skipped with their defaults. Permissions are never loosened.
 - Every question to the user (confirmation gates, choices, persona swaps) uses AskUserQuestion with a closed set of options, never a question in plain text.
-- A turn resumed after a session restart, with a build_phase or review_phase call that never returned: call the same tool again. A build resumes where it stopped and verifies and commits an agent answer saved before the restart without running the agent again. Never verify or commit a plan by hand.`
+- A turn resumed after a session restart, with a build_phase or review_phase call that never returned: call the same tool again. A build resumes where it stopped and verifies and commits an agent answer saved before the restart without running the agent again. Never verify or commit a plan by hand.
+- Commits stay local until /triad:ship pushes the branch and opens the PR (option pushOnShip): never push or open a PR during plan, build or review. If a stop check asks you to push, end the turn: Triad backs the commits up off the branch.`
 
 // The Legion guide plus the knowledge index built at session start from the
 // plugin's own files (byte-stable for a plugin version).
@@ -537,6 +555,21 @@ async function legionTool($: any, name: string, rawInput: any): Promise<string> 
   await activate($, repo.root)
   const io = ioOf($, repo.root)
   const root = repo.root
+  // A stale codebase map is rebuilt before planning reads it.
+  let mapNote = ''
+  if (opts.autoMap && !NO_MAP_CHECK.has(name) && (mapDue.has('*') || mapDue.has(root))) {
+    if (mapDue.has('*')) { mapDue.delete('*'); for (const r of repos.length ? repos : [{ root: cwd }]) if (r.root !== root) mapDue.add(r.root) }
+    mapDue.delete(root)
+    const note = await refreshIfStale(io).catch((err: unknown) => `The codebase map check failed: ${err instanceof Error ? err.message : String(err)}`)
+    if (note) mapNote = `${note}\n\n`
+  }
+  const result = await legionRun($, io, name, input, root)
+  // In /triad:auto a build or review changed the source: the next phase's planning checks the map again.
+  if (autoRun && (name === 'build_phase' || name === 'review_phase' || name === 'polish')) mapDue.add(root)
+  return mapNote + result
+}
+
+async function legionRun($: any, io: Io, name: string, input: any, root: string): Promise<string> {
   // Progress goes to .triad/legion.log (tail -f it during a long build).
   const lines: string[] = []
   const long = LONG_TOOLS.has(name)
@@ -590,6 +623,26 @@ async function legionStep($: any, io: Io, name: string, input: any, log: (line: 
     case 'review_phase': return (await review(io, agentsOf($, log, root), { phase: input.phase, mode: input.mode, intent: input.intent, lightPlans: opts.lightPlans, fixMinor: opts.fixMinor, lean: opts.lean, log })).text
   }
   return `unknown tool ${name}`
+}
+
+// A repo with a Legion project (.planning/PROJECT.md).
+async function isLegion($: any, root: string): Promise<boolean> {
+  return (await ioOf($, root).read('.planning/PROJECT.md')) !== undefined
+}
+
+// Unpushed commits backed up to refs/triad-wip/<branch> on origin: off the branch,
+// so no workflow runs and no PR changes. Tried until it fails once in a session.
+async function wipBackup($: any): Promise<string> {
+  if (wipFailed) return ''
+  const io = ioOf($)
+  const branch = (await io.run(['git', 'branch', '--show-current']).catch(() => undefined))?.stdout.trim()
+  const head = (await io.run(['git', 'rev-parse', 'HEAD']).catch(() => undefined))?.stdout.trim()
+  if (!branch || !head) return ''
+  if (wipSaved === head) return `backed up at ${wipRef(branch)}`
+  const r = await io.run(['git', 'push', '-q', '--no-verify', 'origin', `+HEAD:${wipRef(branch)}`], { timeoutMs: 60_000 }).catch(() => undefined)
+  if (r?.exitCode === 0) { wipSaved = head; return `backed up at ${wipRef(branch)} (off the branch: no CI run)` }
+  wipFailed = true
+  return `the backup to ${wipRef(branch)} failed (${(r?.stderr ?? '').trim().split('\n').pop() || 'no answer'}); the commits are only in this checkout until /triad:ship`
 }
 
 // The session's repos from option repos (`auto`: sibling folders with a .planning/ project).
@@ -679,8 +732,14 @@ export const register: Register = (on, options) => {
   // (Context a command.run hook adds to a markdown command does not reach the
   // model; prompt.submit context does.)
   on('prompt.submit', async ($, e, next) => {
+    // What the person typed decides whether this turn may push (pushOnShip).
+    if (!e.isMeta) pushOk = SHIP_COMMAND.test(e.text.trimStart()) || (!/^\/triad:/.test(e.text.trimStart()) && askedToPush(e.text))
     if (!/^\/triad:/.test(e.text.trimStart())) return next(e)
     if (/^\/triad:plan\b/.test(e.text.trimStart())) planMark = spentOf(ledger)
+    // A dry run writes nothing, the map included.
+    const text = e.text.trimStart()
+    autoRun = /^\/triad:auto\b/.test(text)
+    if (MAP_COMMANDS.test(text) && !/--dry-run\b/.test(text)) mapDue.add('*')
     return next({ ...e, context: [...(e.context ?? []), legionGuide] })
   })
 
@@ -922,6 +981,35 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // pushOnShip: in a Legion project nothing is pushed and no PR is opened or
+  // changed outside /triad:ship (or /triad:quick, or a push the person asked for).
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const cmd = String((e as any).command ?? '')
+    if (!opts.pushOnShip || !pushCommand(cmd)) return next(e)
+    const dir = commandDir(cmd)
+    const root = (dir && repoOf(repos, dir, cwd)?.root) || activeRoot || cwd
+    if (!(await isLegion($, root))) return next(e)
+    if (e.agentId) return { deny: AGENT_PUSH_DENIED }
+    return pushOk ? next(e) : { deny: PUSH_DENIED }
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: /^mcp__.+__(push_files|create_or_update_file|delete_file|create_pull_request|update_pull_request|update_pull_request_branch|merge_pull_request|create_branch)$/ as any }, async ($, e, next) => {
+    if (!opts.pushOnShip || !(await isLegion($, activeRoot || cwd))) return next(e)
+    if (e.agentId) return { deny: AGENT_PUSH_DENIED }
+    return pushOk ? next(e) : { deny: PUSH_DENIED }
+  }).catch(($, e, next) => next(e))
+
+  // A stop check (the cloud environment's) that asks for unpushed commits to be
+  // pushed: in a Legion project, before /triad:ship, the commits are backed up to
+  // a ref outside the branch (no workflow run) and the check no longer blocks.
+  on('classic.Stop', async ($, e, next) => {
+    const r: any = await next(e)
+    if (!opts.pushOnShip || pushOk || !r?.block || !onlyUnpushed(String(r.block)) || !(await isLegion($, cwd))) return r
+    const note = await wipBackup($)
+    try { $.ui.log(`triad: commits stay local until /triad:ship (option pushOnShip)${note ? `; ${note}` : ''}.`) } catch { /* best effort */ }
+    const { block: _drop, ...rest } = r
+    return rest
+  }).catch(($, e, next) => next(e))
+
   // Legion's hooks, always on: STATE.md must be sane before an agent starts, and
   // `gh pr create` waits on a clean npm audit (critical level).
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
@@ -973,6 +1061,11 @@ export const register: Register = (on, options) => {
   // Planning's cost runs from here to its last plan_write or plan_check.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     if (!e.agentId && (e as any).skill === 'triad:plan') planMark = spentOf(ledger)
+    if (!e.agentId && SHIP_SKILLS.has((e as any).skill)) pushOk = true
+    if (!e.agentId && MAP_SKILLS.has((e as any).skill) && !/--dry-run\b/.test(String((e as any).args ?? ''))) {
+      mapDue.add('*')
+      autoRun = (e as any).skill === 'triad:auto'
+    }
     // Subagents have the Skill tool for ui-debug only; the /triad:* workflow stays with the orchestrator.
     if (e.agentId && roles[e.agentId] && (e as any).skill !== UI_SKILL) return { deny: `triad: an agent may run only the ${UI_SKILL} skill.` }
     // A ui-debug run covers the UI written so far; a later UI write reminds again.
