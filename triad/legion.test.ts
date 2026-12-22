@@ -177,6 +177,52 @@ describe('build and review', () => {
     expect(io.files.has('.planning/phases/01-core/01-02-SUMMARY.md')).toBe(false)
     expect(summaryStatus(io.files.get('.planning/phases/01-core/01-01-SUMMARY.md')!)).toBe('Failed')
   })
+  test('a retried plan commits the files its failed attempts left, and not the user\'s own', async () => {
+    const io = await newProject()
+    const files_modified = ['src/a.ts', 'src/b.ts', 'src/c.ts']
+    await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts', { files_modified, verification_commands: ['test -f src/c.ts'] })] })
+    const writes = (...fs: string[]) => {
+      const agents = fakeAgents(io)
+      const run = agents.run
+      agents.run = async o => { const r = await run({ ...o, scope: { ...o.scope, files_modified: [] } }); for (const f of fs) await io.write(f, `// ${fs.length}\n`); return r }
+      return agents
+    }
+    expect((await build(io, writes('src/a.ts'))).ok).toBe(false)
+    expect((await build(io, writes('src/b.ts'))).ok).toBe(false)
+    await io.write('src/mine.ts', 'the user is editing this')
+    const r = await build(io, writes('src/c.ts'))
+    expect(r.ok).toBe(true)
+    const i = io.commits.findIndex(c => c.startsWith('feat(triad): execute plan 01-01'))
+    expect(io.committed[i]!.filter(f => f.startsWith('src/'))).toEqual(files_modified)
+    expect(io.files.get('.planning/phases/01-core/01-01-SUMMARY.md')).toContain('src/a.ts')
+    expect([...io.dirty].filter(f => f.startsWith('src/'))).toEqual(['src/mine.ts'])
+  })
+  test('a file deleted again, in a retry or in the same attempt, does not fail the plan\'s commit', async () => {
+    const io = await newProject()
+    await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts', { files_modified: ['src/a.ts', 'src/b.ts', 'src/c.ts'], verification_commands: ['test -f src/c.ts'] })] })
+    const acting = (f: () => Promise<unknown>) => {
+      const agents = fakeAgents(io)
+      const run = agents.run
+      agents.run = async o => { const r = await run({ ...o, scope: { ...o.scope, files_modified: [] } }); await f(); return r }
+      agents.writesOf = () => ({ files: ['src/tmp.ts', 'src/b.ts', 'src/c.ts'], warnings: [] })
+      return agents
+    }
+    expect((await build(io, acting(async () => { await io.write('src/a.ts', '1'); await io.write('src/b.ts', '1') }))).ok).toBe(false)
+    const r = await build(io, acting(async () => { await io.run(['rm', '-f', 'src/b.ts']); await io.write('src/c.ts', '1') }))
+    expect(r.ok).toBe(true)
+    expect(r.warnings.join('\n')).not.toContain('git add failed')
+    const i = io.commits.findIndex(c => c.startsWith('feat(triad): execute plan 01-01'))
+    expect(io.committed[i]!.filter(f => f.startsWith('src/'))).toEqual(['src/a.ts', 'src/c.ts'])
+  })
+  test('an in-scope file that was already changed and no attempt wrote is left alone, with a warning', async () => {
+    const io = await newProject()
+    await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts')] })
+    await io.write('src/a.ts', 'written by hand before the build')
+    const r = await build(io, fakeAgents(io))
+    expect(r.ok).toBe(true)
+    expect(io.dirty.has('src/a.ts')).toBe(true)
+    expect(r.warnings.join('\n')).toContain('01-01: in its files_modified but already changed before the build (left uncommitted): src/a.ts')
+  })
   test('review: a major finding is fixed in cycle 1 and the phase passes in cycle 2', async () => {
     const io = await newProject()
     await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts')] })
@@ -190,6 +236,30 @@ describe('build and review', () => {
     expect(doc).toContain('PASSED')
     expect(io.commits).toContain('chore(triad): phase 1 review passed — Core')
     expect(io.files.get('.planning/ROADMAP.md')).toContain('[x] Phase 1')
+  })
+  test('review: a fix to a file that was already uncommitted is committed; other uncommitted files are not', async () => {
+    const io = await newProject()
+    await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts')] })
+    await build(io, fakeAgents(io))
+    await io.write('src/a.ts', 'left uncommitted')
+    await io.write('src/mine.ts', 'the user is editing this')
+    const r = await review(io, fakeAgents(io, cycle => cycle === 1 ? '### Finding 1\n- **Severity**: major\n- **File**: src/a.ts\n- **Lines**: 1\n- **Issue**: no error handling\n- **Confidence**: 90%\n\n**Verdict**: NEEDS WORK' : '**Verdict**: PASS'))
+    expect(r.result).toBe('PASSED')
+    const i = io.commits.findIndex(c => c.startsWith('fix(triad): review cycle 1'))
+    expect(io.committed[i]!.filter(f => f.startsWith('src/'))).toEqual(['src/a.ts'])
+    expect([...io.dirty].filter(f => f.startsWith('src/'))).toEqual(['src/mine.ts'])
+    expect(io.files.get('.planning/phases/01-core/FIXES.md')).toContain('**Files changed**: `src/a.ts`')
+  })
+  test('fixMinor leaves out findings in files with uncommitted changes', async () => {
+    const io = await newProject()
+    await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts')] })
+    await build(io, fakeAgents(io))
+    await io.write('src/a.ts', 'left uncommitted')
+    const a = fakeAgents(io, () => '### Finding 1\n- **Severity**: minor\n- **File**: src/a.ts\n- **Lines**: 1\n- **Issue**: name is unclear\n- **Confidence**: 90%\n\n**Verdict**: PASS')
+    const r = await review(io, a, { lightPlans: 2, fixMinor: true })
+    expect(a.spawned.some(s => s.startsWith('minor fixes '))).toBe(false)
+    expect(io.files.get('src/a.ts')).toBe('left uncommitted')
+    expect(io.files.get('.planning/phases/01-core/01-REVIEW.md')).toContain('uncommitted changes in src/a.ts')
   })
   test('light process: a small phase gets two reviewers, no evaluators, at most two cycles; a review mode asked for wins', async () => {
     const setup = async () => {
