@@ -19,7 +19,7 @@ import { parseReply } from '../policy.ts'
 import { profileOf, type Mode, type Scope } from './settings.ts'
 import { OUTCOMES, agentScores, storeOutcome, taskTypeOf } from './memory.ts'
 import { applyMode, escalationRows, loadProtocol, parseEscalations, type Escalation } from './escalation.ts'
-import { blockerType, classifyFailure, detectManualEdits, envRetryBrief, recordAgentFiles, type Failure } from './resilience.ts'
+import { blockerType, classifyFailure, detectManualEdits, envRetryBrief, loadLeftovers, recordAgentFiles, saveLeftovers, type Failure } from './resilience.ts'
 import { checkSummary, compactedBody, compactedCovers, compactedPath, compactPhase, shouldCompact, COMPACT_TARGET } from './compact.ts'
 import { renderDecisionSummary, selectionRationale, type Rationale } from './rationale.ts'
 import { addWorktree, inWorktree, mergeWorktree, removeWorktree, worktreeFiles, type Worktree } from './worktree.ts'
@@ -311,6 +311,7 @@ export async function build(io: Io, agents: Agents, opts: BuildOptions = {}): Pr
       for (let i = 0; i < group.length; i += Math.max(1, agents.maxParallel)) {
         const batch = group.slice(i, i + Math.max(1, agents.maxParallel))
         const before = await dirtyFiles(io)
+        const leftovers = await loadLeftovers(io)
         // execution.use_worktrees: one worktree per plan; creation failures fall back to the main tree.
         const trees = new Map<string, Worktree>()
         if (useWorktrees) for (const plan of batch) {
@@ -413,6 +414,8 @@ export async function build(io: Io, agents: Agents, opts: BuildOptions = {}): Pr
           if (failure?.kind === 'BLOCKER') raised.push({ severity: 'blocker', type: blockerType(why ?? ''), decision: `Resolve: ${failure.reason}`, context: `${verify.some(v => !v.passed) ? `Verification failed (${verify.filter(v => !v.passed).map(v => v.command).join('; ')})` : 'The agent returned blocked'}; a BLOCKER is not auto-fixed.`, status: 'pending' })
           const escalations = raised.map(e => applyMode(e, mode, protocol))
           let status: SummaryInput['status'] = r.deny ? 'Failed' : !r.answer ? 'Failed' : statusFrom(reply, verify, escalations, [])
+          // Only what git still sees as changed: naming a file that was deleted again, or an ignored one, fails the whole `git add`.
+          const dirtyNow = wt ? new Set<string>() : await dirtyFiles(io)
           const files = wt
             ? (await worktreeFiles(io, wt)).filter(f => !f.startsWith('.triad/') && !f.startsWith('.planning/')).sort()
             : [...new Set([
@@ -420,7 +423,11 @@ export async function build(io: Io, agents: Agents, opts: BuildOptions = {}): Pr
               ...[...seen.files, ...(resumed ?? [])].filter(f => writableOf(plan).some(m => overlaps(f, m))),
               // A resumed plan's files were already changed when this build started.
               ...(resumed ? [...before].filter(f => !f.startsWith('.triad/') && !f.startsWith('.planning/') && writableOf(plan).some(m => overlaps(f, m))) : []),
-            ])].sort()
+              // Files earlier attempts at this plan left uncommitted.
+              ...(leftovers[plan.id] ?? []),
+            ])].filter(f => dirtyNow.has(f)).sort()
+          const skipped = wt || !autoCommit ? [] : [...dirtyNow].filter(f => before.has(f)).filter(f => !f.startsWith('.triad/') && !f.startsWith('.planning/') && !files.includes(f) && writableOf(plan).some(m => overlaps(f, m)))
+          if (skipped.length) warnings.push(`${plan.id}: in its files_modified but already changed before the build (left uncommitted): ${skipped.join(', ')}`)
           let error = r.deny ? `The agent could not start: ${r.deny}` : !r.answer ? 'The agent did not return an answer.' : status === 'Failed' ? `Verification failed: ${verify.filter(v => !v.passed).map(v => v.command).join('; ')}` : undefined
           // Worktree: merged back once verification passed; a conflict is aborted, fails the plan, and keeps the worktree.
           if (wt && succeeded(status)) {
@@ -470,6 +477,7 @@ export async function build(io: Io, agents: Agents, opts: BuildOptions = {}): Pr
             if (err) warnings.push(`${plan.id}: ${err}`)
             else committed = true
           }
+          if (!wt) await saveLeftovers(io, plan.id, okNow && (committed || !autoCommit) ? [] : files).catch(() => undefined)
           // Content hashes of what the agent wrote, for manual-edit detection at the next build.
           await recordAgentFiles(io, { files, plan: plan.id, agent: persona.id, phase: n, committed }).catch(() => undefined)
           if (okNow && settings.integrations?.github === 'enabled') {

@@ -103,6 +103,24 @@ export async function recordAgentFiles(io: Io, o: { files: string[]; plan: strin
   await io.write(AGENT_FILES, JSON.stringify(recs, null, 1) + '\n')
 }
 
+// Files a plan that did not succeed left in the working tree. They are already
+// dirty when the next build starts, so that build cannot tell them from the
+// user's own edits without this record.
+export const LEFTOVERS = '.triad/legion/leftovers.json'
+
+export async function loadLeftovers(io: Io): Promise<Record<string, string[]>> {
+  try { return JSON.parse((await io.read(LEFTOVERS)) ?? '{}') } catch { return {} }
+}
+
+// An empty list clears the plan's record.
+export async function saveLeftovers(io: Io, plan: string, files: string[]): Promise<void> {
+  const all = await loadLeftovers(io)
+  if (!files.length && !all[plan]) return
+  if (files.length) all[plan] = files
+  else delete all[plan]
+  await io.write(LEFTOVERS, JSON.stringify(all, null, 1) + '\n')
+}
+
 async function diffExcerpt(io: Io, file: string, rec: FileRecord): Promise<string> {
   const r = await io.run(['git', 'diff', '--no-color', '-U0', rec.commit ?? 'HEAD', '--', file]).catch(() => undefined)
   const lines = (r?.stdout ?? '').split('\n').filter(l => /^[+-]/.test(l) && !/^(\+\+\+|---)\s/.test(l))

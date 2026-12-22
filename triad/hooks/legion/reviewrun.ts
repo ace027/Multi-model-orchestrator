@@ -31,6 +31,7 @@ function issuesOf(answer: string): string[] {
 }
 
 // The most minor findings one fixMinor round takes on.
+const isCode = (f: string) => !f.startsWith('.triad/') && !f.startsWith('.planning/')
 const MINOR_CAP = 8
 // The most late findings a closing round takes on (see the cycle cap below).
 const CLOSING_CAP = 3
@@ -254,7 +255,8 @@ export async function review(io: Io, agents: Agents, opts: ReviewOptions = {}): 
     // Fix: one agent per routed persona, its files disjoint from the others'.
     const byAgent = new Map<string, Finding[]>()
     for (const f of open) byAgent.set(fixAgentFor(f.file), [...(byAgent.get(fixAgentFor(f.file)) ?? []), f])
-    const before = await dirtyFiles(io)
+    // Files already uncommitted, with their text: a fix to one of them only shows in the text.
+    const before = new Map(await Promise.all([...await dirtyFiles(io)].filter(isCode).map(async f => [f, await io.read(f)] as const)))
     const runs = await Promise.all([...byAgent.entries()].map(async ([id, fs]) => {
       const persona = BY_ID.get(id) ?? BY_ID.get('engineering-senior-developer')!
       const own = [...new Set(fs.map(f => f.file))]
@@ -264,8 +266,8 @@ export async function review(io: Io, agents: Agents, opts: ReviewOptions = {}): 
       return { id, fs, r }
     }))
     const verify = await runVerification(io, checks, undefined, `review phase ${n} checks`)
-    const after = await dirtyFiles(io)
-    const changed = [...after].filter(f => !before.has(f) && !f.startsWith('.triad/') && !f.startsWith('.planning/'))
+    const changed: string[] = []
+    for (const f of [...await dirtyFiles(io)].filter(isCode)) if (!before.has(f) || (await io.read(f)) !== before.get(f)) changed.push(f)
     const notFixed = runs.flatMap(r => (parseReply(r.r.answer ?? '').status === 'done' ? [] : r.fs.map(f => f.id)))
     fixes.push(`cycle ${cycle}: ${runs.map(r => `${r.id} on ${r.fs.map(f => f.id).join(', ')} (${parseReply(r.r.answer ?? '').status ?? 'no answer'})`).join('; ')}; checks ${verify.filter(v => v.passed).length}/${verify.length} passed`)
 
@@ -290,21 +292,25 @@ export async function review(io: Io, agents: Agents, opts: ReviewOptions = {}): 
   // and medium-confidence findings that name a file. The checks run again and
   // the round is undone if any fails, so a pass never turns into a break.
   let minorNote: string | undefined
-  const minor = [...new Map([...suggestions, ...deferred].filter(f => f.file && files.some(x => overlaps(f.file, x))).map(f => [`${f.file}\n${f.description}`, f])).values()].slice(0, MINOR_CAP)
+  const dirtyBefore = result === 'PASSED' && opts.fixMinor ? await dirtyFiles(io) : new Set<string>()
+  const minorAll = [...new Map([...suggestions, ...deferred].filter(f => f.file && files.some(x => overlaps(f.file, x))).map(f => [`${f.file}\n${f.description}`, f])).values()]
+  // A file with uncommitted changes is left out: undoing a failed round would lose them.
+  const minorHeld = minorAll.filter(f => dirtyBefore.has(f.file))
+  const minor = minorAll.filter(f => !dirtyBefore.has(f.file)).slice(0, MINOR_CAP)
+  if (minorHeld.length) fixes.push(`minor findings: ${minorHeld.map(f => f.id).join(', ')} left (uncommitted changes in ${[...new Set(minorHeld.map(f => f.file))].join(', ')})`)
   if (result === 'PASSED' && opts.fixMinor && minor.length) {
     if (!checks.length) minorNote = `minor findings: ${minor.length} left (no verification commands to check a fix against)`
     else {
       const byAgent = new Map<string, Finding[]>()
       for (const f of minor) byAgent.set(fixAgentFor(f.file), [...(byAgent.get(fixAgentFor(f.file)) ?? []), f])
-      const before = await dirtyFiles(io)
       const runs = await Promise.all([...byAgent.entries()].map(async ([id, fs]) => {
         const persona = BY_ID.get(id) ?? BY_ID.get('engineering-senior-developer')!
         const own = [...new Set(fs.map(f => f.file))]
-        const may = [...own, ...files.filter(f => /(^|\/)tests?\/|test_|\.test\.|\.spec\./.test(f) && !own.includes(f))]
+        const may = [...own, ...files.filter(f => /(^|\/)tests?\/|test_|\.test\.|\.spec\./.test(f) && !own.includes(f) && !dirtyBefore.has(f))]
         const r = await agents.run({ persona, brief: fixBrief(persona, fs, may, n, 'minor'), scope: { planId: `review-${pad2(n)}-minor`, mode: mode === 'autonomous' ? 'autonomous' : 'guarded', files_modified: may, files_forbidden: [] }, label: `minor fixes ${id}` })
         return { id, fs, r }
       }))
-      const changed = [...await dirtyFiles(io)].filter(f => !before.has(f) && !f.startsWith('.triad/') && !f.startsWith('.planning/'))
+      const changed = [...await dirtyFiles(io)].filter(f => !dirtyBefore.has(f) && isCode(f))
       const verify = changed.length ? await runVerification(io, checks, undefined, `review phase ${n} minor-fix checks`) : []
       const okNow = verify.every(v => v.passed)
       if (changed.length && !okNow) {
