@@ -1,0 +1,70 @@
+{
+  "task": "csvimport",
+  "config": "ctriad55",
+  "options": {},
+  "seconds": 103,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 272,
+  "linesRemoved": 1,
+  "check": "score 30/30 own-tests pass tests-added True failed=[]",
+  "score": [
+    30.0,
+    30.0
+  ],
+  "cost": 0.34386609999999995,
+  "turns": 6,
+  "tokens": {
+    "inputTokens": 22,
+    "outputTokens": 13239,
+    "cacheReadInputTokens": 197348,
+    "cacheCreationInputTokens": 38325
+  },
+  "totalTokens": 248934,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 12,
+      "outputTokens": 3892,
+      "cacheReadInputTokens": 108133,
+      "cacheCreationInputTokens": 18451,
+      "costUSD": 0.1917696
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 10,
+      "outputTokens": 9347,
+      "cacheReadInputTokens": 89215,
+      "cacheCreationInputTokens": 19874,
+      "costUSD": 0.1520965
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 6
+    },
+    "a91ff795274767097": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 5
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": 0.34386610000000006,
+  "rep": 0,
+  "work": "/tmp/bench-ctriad55-csvimport-w5j4dpox/repo"
+}

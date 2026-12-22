@@ -1,0 +1,90 @@
+{
+  "task": "toolkit",
+  "config": "triad55",
+  "options": {},
+  "seconds": 133,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 1517,
+  "linesRemoved": 0,
+  "check": "score 55/55 own-tests pass tests-added True failed=[]",
+  "score": [
+    55.0,
+    55.0
+  ],
+  "cost": 0.8620212999999999,
+  "turns": 1,
+  "tokens": {
+    "inputTokens": 78,
+    "outputTokens": 46281,
+    "cacheReadInputTokens": 572802,
+    "cacheCreationInputTokens": 96354
+  },
+  "totalTokens": 715515,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 20,
+      "outputTokens": 3785,
+      "cacheReadInputTokens": 157026,
+      "cacheCreationInputTokens": 18919,
+      "costUSD": 0.20178020000000002
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 58,
+      "outputTokens": 42496,
+      "cacheReadInputTokens": 415776,
+      "cacheCreationInputTokens": 77435,
+      "costUSD": 0.6602410999999999
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 8
+    },
+    "ad3deef229f1ca3fa": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 7
+    },
+    "a74bcf8534dce2a77": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 6
+    },
+    "a1f7fd61969ef09de": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 4
+    },
+    "a314678419d0b0205": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 6
+    },
+    "a2067163329e17364": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 4
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": 0.8620212999999999,
+  "rep": 0,
+  "work": "/tmp/bench-triad55-toolkit-11_00efp/repo"
+}

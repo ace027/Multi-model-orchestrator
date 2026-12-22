@@ -1,0 +1,58 @@
+{
+  "task": "toolkit",
+  "config": "triad56",
+  "options": {},
+  "seconds": 174,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 1007,
+  "linesRemoved": 0,
+  "check": "score 55/55 own-tests pass tests-added True failed=[]",
+  "score": [
+    55.0,
+    55.0
+  ],
+  "cost": 0.6947076000000001,
+  "turns": 6,
+  "tokens": {
+    "inputTokens": 10,
+    "outputTokens": 23772,
+    "cacheReadInputTokens": 113513,
+    "cacheCreationInputTokens": 39305
+  },
+  "totalTokens": 176600,
+  "byModel": {
+    "claude-opus-5-6": {
+      "inputTokens": 10,
+      "outputTokens": 23772,
+      "cacheReadInputTokens": 113513,
+      "cacheCreationInputTokens": 39305,
+      "costUSD": 0.6947076000000001
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 5
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": 0.6947076,
+  "rep": 1,
+  "work": "/tmp/bench-triad56-toolkit-ft2w3j5r/repo"
+}

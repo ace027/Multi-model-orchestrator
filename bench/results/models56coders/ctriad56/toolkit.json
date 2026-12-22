@@ -1,0 +1,102 @@
+{
+  "task": "toolkit",
+  "config": "ctriad56",
+  "options": {},
+  "seconds": 136,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 1763,
+  "linesRemoved": 0,
+  "check": "score 55/55 own-tests pass tests-added True failed=[]",
+  "score": [
+    55.0,
+    55.0
+  ],
+  "cost": 1.0192174000000003,
+  "turns": 15,
+  "tokens": {
+    "inputTokens": 7210,
+    "outputTokens": 51972,
+    "cacheReadInputTokens": 311695,
+    "cacheCreationInputTokens": 126064
+  },
+  "totalTokens": 496941,
+  "byModel": {
+    "claude-opus-5-6": {
+      "inputTokens": 10,
+      "outputTokens": 5580,
+      "cacheReadInputTokens": 109053,
+      "cacheCreationInputTokens": 38629,
+      "costUSD": 0.3265956
+    },
+    "claude-sonnet-5-6": {
+      "inputTokens": 34,
+      "outputTokens": 45241,
+      "cacheReadInputTokens": 202642,
+      "cacheCreationInputTokens": 87435,
+      "costUSD": 0.6913297
+    },
+    "claude-haiku-5-5": {
+      "inputTokens": 7166,
+      "outputTokens": 1151,
+      "cacheReadInputTokens": 0,
+      "cacheCreationInputTokens": 0,
+      "costUSD": 0.0012921
+    }
+  },
+  "compression": {
+    "calls": 1,
+    "rawTokens": 4747,
+    "outTokens": 2121
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 5
+    },
+    "aed43b6666a53adc1": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 3
+    },
+    "a15aa51bef583014e": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 3
+    },
+    "compressor": {
+      "role": "compressor",
+      "depth": 0,
+      "requests": 1
+    },
+    "abb3462759f1ac220": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 4
+    },
+    "a057d9889d586625c": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 4
+    },
+    "a825f366c3f0a7eba": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 3
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": 1.0192174,
+  "rep": 0,
+  "work": "/tmp/bench-ctriad56-toolkit-f3cvn9jg/repo"
+}
