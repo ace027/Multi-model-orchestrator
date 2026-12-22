@@ -8,7 +8,7 @@ import { checkPhase, getSection, isLight, overlaps, pad2, setRoadmapRow, updateS
 import { BY_ID, classicReviewers, composePanel, divisionsOf, fixAgentFor, personaBrief, rubricOf } from './registry.ts'
 import type { Persona } from './personas.ts'
 import { REVIEWER_RULES, parseReport, passed, reviewed, renderReview, signature, triage, MUST_FIX, type Finding, type ReviewerReport } from './review.ts'
-import { runVerification, dirtyFiles, type Agents } from './build.ts'
+import { runVerification, dirtyFiles, revert, type Agents } from './build.ts'
 import { parseReply } from '../policy.ts'
 import { leanReviewRules, type LeanLevel } from '../lean.ts'
 import { phaseNumbers } from './status.ts'
@@ -313,16 +313,13 @@ export async function review(io: Io, agents: Agents, opts: ReviewOptions = {}): 
       const changed = [...await dirtyFiles(io)].filter(f => !dirtyBefore.has(f) && isCode(f))
       const verify = changed.length ? await runVerification(io, checks, undefined, `review phase ${n} minor-fix checks`) : []
       const okNow = verify.every(v => v.passed)
-      if (changed.length && !okNow) {
-        await io.run(['git', 'checkout', '--', ...changed])
-        await io.run(['git', 'clean', '-fdq', '--', ...changed])
-      }
+      const stuck = changed.length && !okNow ? await revert(io, changed).catch(() => changed) : []
       const applied = changed.length && okNow
       // What a fix agent chose to leave, from its reply's issues: list.
       const kept = runs.flatMap(r => issuesOf(r.r.answer ?? ''))
       minorNote = `minor findings: ${runs.map(r => `${r.id} on ${r.fs.map(f => f.id).join(', ')} (${parseReply(r.r.answer ?? '').status ?? 'no answer'})`).join('; ')}; ` +
         (kept.length ? `left as is: ${kept.join(' / ')}; ` : '') +
-        (!changed.length ? 'no changes' : applied ? `checks ${verify.length}/${verify.length} passed, ${changed.length} file(s) changed` : `checks failed (${verify.filter(v => !v.passed).length}/${verify.length}), changes undone`)
+        (!changed.length ? 'no changes' : applied ? `checks ${verify.length}/${verify.length} passed, ${changed.length} file(s) changed` : `checks failed (${verify.filter(v => !v.passed).length}/${verify.length}), ${stuck.length ? `changes NOT undone in ${stuck.join(', ')}; check them by hand` : 'changes undone'}`)
       fixes.push(minorNote)
       if (applied && settings.execution.auto_commit !== false) {
         await io.run(['git', 'add', '-A', '--', ...changed])

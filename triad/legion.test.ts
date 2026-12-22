@@ -261,6 +261,23 @@ describe('build and review', () => {
     expect(io.files.get('src/a.ts')).toBe('left uncommitted')
     expect(io.files.get('.planning/phases/01-core/01-REVIEW.md')).toContain('uncommitted changes in src/a.ts')
   })
+  test('fixMinor: a round that fails its checks is undone in existing and new files alike', async () => {
+    const io = await newProject()
+    await planWrite(io, { phase: 1, context: { goal: 'core' }, plans: [plan(1, 1, 'src/a.ts')] })
+    await build(io, fakeAgents(io))
+    const good = io.files.get('src/a.ts')!
+    const a = fakeAgents(io, () => '### Finding 1\n- **Severity**: minor\n- **File**: src/a.ts\n- **Lines**: 1\n- **Issue**: name is unclear\n- **Confidence**: 90%\n\n**Verdict**: PASS')
+    const run = a.run
+    const git = io.run
+    let broken = false
+    a.run = async o => { const r = await run(o); if (o.label.startsWith('minor fixes ')) { await io.write('src/new.ts', 'x'); broken = true } return r }
+    io.run = async (argv, o) => (broken && argv[0] === 'bash' && argv[2]!.startsWith('test -f') ? { exitCode: 1, stdout: '', stderr: '' } : git(argv, o))
+    const r = await review(io, a, { lightPlans: 2, fixMinor: true })
+    expect(r.text).toContain('changes undone')
+    expect(io.files.get('src/a.ts')).toBe(good)
+    expect(io.files.has('src/new.ts')).toBe(false)
+    expect([...io.dirty].filter(f => f.startsWith('src/'))).toEqual([])
+  })
   test('light process: a small phase gets two reviewers, no evaluators, at most two cycles; a review mode asked for wins', async () => {
     const setup = async () => {
       const io = await newProject()

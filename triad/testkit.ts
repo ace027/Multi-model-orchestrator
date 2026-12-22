@@ -8,7 +8,7 @@ export function memIo(seed: Record<string, string> = {}) {
   const files = new Map(Object.entries(seed))
   const dirty = new Set<string>()
   const staged = new Set<string>()
-  const tracked = new Set<string>()
+  const tracked = new Map<string, string>() // path -> text in HEAD
   const committed: string[][] = []
   const commits: string[] = []
   const ok = (stdout = ''): RunResult => ({ exitCode: 0, stdout, stderr: '' })
@@ -40,13 +40,21 @@ export function memIo(seed: Record<string, string> = {}) {
       if (argv[1] === 'add') {
         const paths = argv.slice(argv.indexOf('--') + 1).map(p => p.replace(/\/$/, ''))
         // As in git, one path that names nothing fails the whole add.
-        const known = [...files.keys(), ...tracked]
+        const known = [...files.keys(), ...tracked.keys()]
         const none = paths.find(p => !known.some(f => f === p || f.startsWith(p + '/')))
         if (none) return { exitCode: 128, stdout: '', stderr: `fatal: pathspec '${none}' did not match any files` }
         for (const f of dirty) if (paths.some(p => f === p || f.startsWith(p + '/'))) staged.add(f)
       }
+      const named = argv.slice(argv.indexOf('--') + 1)
+      if (argv[1] === 'ls-tree') return ok(named.filter(f => tracked.has(f)).join('\0'))
+      if (argv[1] === 'checkout') {
+        const none = named.find(f => !tracked.has(f))
+        if (none) return { exitCode: 1, stdout: '', stderr: `error: pathspec '${none}' did not match any file(s) known to git` }
+        for (const f of named) { files.set(f, tracked.get(f)!); dirty.delete(f) }
+      }
+      if (argv[1] === 'clean') for (const f of named) if (!tracked.has(f)) { files.delete(f); dirty.delete(f) }
       if (argv[1] === 'diff') return { exitCode: staged.size ? 1 : 0, stdout: '', stderr: '' }
-      if (argv[1] === 'commit') { commits.push(argv[argv.indexOf('-m') + 1]!); committed.push([...staged].sort()); for (const f of staged) { dirty.delete(f); if (files.has(f)) tracked.add(f); else tracked.delete(f) } staged.clear() }
+      if (argv[1] === 'commit') { commits.push(argv[argv.indexOf('-m') + 1]!); committed.push([...staged].sort()); for (const f of staged) { dirty.delete(f); if (files.has(f)) tracked.set(f, files.get(f)!); else tracked.delete(f) } staged.clear() }
       return ok()
     },
     now: () => new Date('2026-10-08T12:00:00Z'),

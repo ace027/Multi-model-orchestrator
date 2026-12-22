@@ -95,6 +95,26 @@ export async function dirtyFiles(io: Io): Promise<Set<string>> {
   return out
 }
 
+// Puts files back as they were in HEAD and removes the new ones; returns those
+// still changed. Tracked and new files are handled apart: one path git does not
+// know makes `git checkout` restore nothing at all.
+export async function revert(io: Io, files: string[]): Promise<string[]> {
+  if (!files.length) return []
+  const staged = await dirtyFiles(io)
+  await io.run(['git', 'reset', '-q', '--', ...files])
+  // Unstaging a rename shows the file it was moved from.
+  const all = [...new Set([...files, ...[...await dirtyFiles(io)].filter(f => !staged.has(f))])]
+  const head = await io.run(['git', 'ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...all])
+  const tracked = new Set(head.stdout.split('\0').filter(Boolean))
+  const old = all.filter(f => tracked.has(f))
+  const added = all.filter(f => !tracked.has(f))
+  if (old.length) await io.run(['git', 'checkout', 'HEAD', '--', ...old])
+  // Without the list of tracked files nothing is known to be new, so nothing is deleted.
+  if (added.length && head.exitCode === 0) await io.run(['git', 'clean', '-fdq', '--', ...added])
+  const now = await dirtyFiles(io)
+  return all.filter(f => now.has(f))
+}
+
 export async function commit(io: Io, files: string[], message: string): Promise<string | undefined> {
   if (!files.length) return undefined
   // The project's spend record travels with the plans (maxProjectSpend).
@@ -373,11 +393,13 @@ export async function build(io: Io, agents: Agents, opts: BuildOptions = {}): Pr
           else unclaimed.push(f)
         }
         const fileScope = !!protocol.modes[mode]?.fileScope
+        let notReverted: string[] = []
         if (unclaimed.length && (mode === 'surgical' || profile.file_scope_restriction)) {
           // Surgical: changes outside every plan's files are reverted.
-          await io.run(['git', 'checkout', '--', ...unclaimed]).catch(() => undefined)
-          await io.run(['git', 'clean', '-fq', '--', ...unclaimed]).catch(() => undefined)
-          warnings.push(`reverted changes outside the plans' files (control mode ${mode}): ${unclaimed.join(', ')}`)
+          notReverted = await revert(io, unclaimed).catch(() => unclaimed)
+          const undone = unclaimed.filter(f => !notReverted.includes(f))
+          if (undone.length) warnings.push(`reverted changes outside the plans' files (control mode ${mode}): ${undone.join(', ')}`)
+          if (notReverted.length) warnings.push(`changes outside the plans' files could not be reverted (control mode ${mode}); check them by hand: ${notReverted.join(', ')}`)
         } else if (unclaimed.length) warnings.push(`changes outside every plan's files_modified (left uncommitted): ${unclaimed.join(', ')}`)
 
         for (const { plan, persona, r, reviewerId, resumed } of runs) {
@@ -410,7 +432,7 @@ export async function build(io: Io, agents: Agents, opts: BuildOptions = {}): Pr
           if (reviewerId) { const rw = agents.writesOf(reviewerId); seen.files.push(...rw.files); seen.warnings.push(...rw.warnings) }
           // surgical auto_escalate_file_scope: out-of-scope access is a blocker even without a block.
           for (const wmsg of seen.warnings) raised.push({ severity: fileScope ? 'blocker' : 'warning', type: 'scope', decision: wmsg, status: 'pending' })
-          if (fileScope && unclaimed.length) raised.push({ severity: 'blocker', type: 'scope', decision: `Out-of-scope changes were reverted: ${unclaimed.join(', ')}`, context: `Control mode ${mode} auto-escalates file access outside files_modified${batch.length > 1 ? ` (batch ${batch.map(x => x.id).join(', ')})` : ''}.`, status: 'pending' })
+          if (fileScope && unclaimed.length) raised.push({ severity: 'blocker', type: 'scope', decision: `Out-of-scope changes were ${notReverted.length ? `not all reverted (left: ${notReverted.join(', ')})` : 'reverted'}: ${unclaimed.join(', ')}`, context: `Control mode ${mode} auto-escalates file access outside files_modified${batch.length > 1 ? ` (batch ${batch.map(x => x.id).join(', ')})` : ''}.`, status: 'pending' })
           if (failure?.kind === 'BLOCKER') raised.push({ severity: 'blocker', type: blockerType(why ?? ''), decision: `Resolve: ${failure.reason}`, context: `${verify.some(v => !v.passed) ? `Verification failed (${verify.filter(v => !v.passed).map(v => v.command).join('; ')})` : 'The agent returned blocked'}; a BLOCKER is not auto-fixed.`, status: 'pending' })
           const escalations = raised.map(e => applyMode(e, mode, protocol))
           let status: SummaryInput['status'] = r.deny ? 'Failed' : !r.answer ? 'Failed' : statusFrom(reply, verify, escalations, [])
