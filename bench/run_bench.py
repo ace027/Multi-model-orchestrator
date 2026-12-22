@@ -50,7 +50,14 @@ CONFIGS = {
     # The UI check (option uiDebug) on and off, with the implementation handed to a coder.
     "uion": {"uiDebug": True},
     "uioff": {"uiDebug": False},
+    # The defaults with the opus and sonnet aliases pinned to a model generation (MODELS).
+    "triad55": {},
+    "triad56": {},
+    "opus55": None,
+    "opus56": None,
 }
+MODELS = {f"{c}{g[0]}{g[2]}": {f"ANTHROPIC_DEFAULT_{t.upper()}_MODEL": f"claude-{t}-{g}" for t in ("opus", "sonnet")}
+          for c in ("triad", "opus") for g in ("5-5", "5-6")}
 CODER_PROMPT = (PROMPT + " Do not write the implementation or the tests yourself: brief Triad coders"
                 " (triad:triad-coder, or triad:triad-opus-coder for open-ended parts) to do it, then check their work.")
 PROMPTS = {"cnolean": CODER_PROMPT, "clean": CODER_PROMPT, "uion": CODER_PROMPT, "uioff": CODER_PROMPT}
@@ -90,7 +97,7 @@ def run(task: str, config: str, out_dir: str, rep: int = 0) -> dict:
                 "--settings", json.dumps({"pluginConfigs": {"triad@inline": {"options": opts}}})]
     cmd.append(LEGION_PROMPT if opts == "legion" else PROMPTS.get(config, PROMPT))
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**os.environ, "HOME": home})
+    p = subprocess.run(cmd, cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**os.environ, **MODELS.get(config, {}), "HOME": home})
     secs = round(time.time() - t0)
     try:
         cli = json.loads(p.stdout)
@@ -123,6 +130,8 @@ def run(task: str, config: str, out_dir: str, rep: int = 0) -> dict:
         "deferredTools": ledger and ledger.get("deferredTools"),
         "agents": ledger and {a: {"role": v["role"], "depth": v["depth"], "requests": v["requests"]} for a, v in ledger["agents"].items()},
         "uiChecks": {"ran": sum(r.get("status") == "ran" for r in ui_runs), "notRun": sum(r.get("status") != "ran" for r in ui_runs)},
+        # What Triad's own ledger says the run cost, to hold against the CLI's figure above.
+        "ledgerCost": ledger and sum(t["cost"] for t in ledger["tiers"].values()),
         "rep": rep, "work": repo,
     }
     if p.returncode:
