@@ -5,6 +5,7 @@ Triad is a Claude Code plugin that splits development work across three model ti
 - **Orchestrator (Opus):** the main session. It decomposes the work, makes design decisions, reviews diffs and decides retries.
 - **Coders (Sonnet):** `triad:triad-coder` agents. Each implements one well-scoped task in a fresh context.
 - **Opus coders:** `triad:triad-opus-coder` agents, for open-ended pieces (a game AI, an architecture, tuning, visual polish). They share the coder cap and report format.
+- **Tester (Sonnet, option `testerModel`):** the `triad:triad-tester` agent. It uses the running app in a browser, from the spec, and only reports (see Tester). Triad's tools start it, never the orchestrator directly.
 - **Helpers (Haiku):** `triad:triad-helper` agents. They do menial work: search, running tests and summarizing failures, log triage, formatting, docs lookup and boilerplate. They make no design decisions.
 
 The orchestrator spawns coders and helpers directly; a Haiku job needs no Sonnet agent in between. Coders reach Haiku through the `delegate_menial` tool. Helpers never spawn. The plugin's hooks enforce all of this; they don't just ask the model to follow it.
@@ -46,13 +47,15 @@ For a structured project, use the Legion workflow:
 | `/triad:explore`, `/triad:start` | Research an idea; start a project (`PROJECT.md`, `ROADMAP.md`, `STATE.md` in `.planning/`). |
 | `/triad:spec`, `/triad:plan` | Spec a phase; decompose it into wave-ordered plans with a critique. |
 | `/triad:build`, `/triad:review`, `/triad:ship` | Execute the plans, review the result and fix findings, ship it behind six gates. |
+| `/triad:test` | Use the running app as a user would, in a real browser; send failures back and test again. `--setup` teaches Triad how an app starts (see Tester). |
+| `/triad:missed` | A bug got past Triad: reproduce it, add a test that fails because of it, fix it, log why it was missed (see Tester). |
 | `/triad:auto` | The whole project hands-off: start if needed, then plan, build and review each phase with no questions. Run it again to resume. `--estimate` plans every phase and shows the expected cost per phase without building; the rates scale to what your own past steps cost. Pair it with `maxProjectSpend`. Sends a push notification when it finishes or stops (option `notify`). |
 | `/triad:quick` | One small task outside the plan. |
 | `/triad:audit` | A read-only audit of the repo or a folder: bugs, security, scale, missing tests, speed and what to delete, ranked in plain English. |
 | `/triad:ui-debug` | Check a UI change in a real browser (see UI debugging). Triad runs it on its own after UI files change. |
 | `/triad status`, `/triad validate`, `/triad debt` | Where the project is and what to run next; schema checks; the `shortcut:` comments in the code. No model calls. |
 
-[`../docs/commands.md`](../docs/commands.md) lists all 22 commands with their arguments. [`../docs/control-modes.md`](../docs/control-modes.md) explains how much freedom agents get during a build.
+[`../docs/commands.md`](../docs/commands.md) lists all 24 commands with their arguments. [`../docs/control-modes.md`](../docs/control-modes.md) explains how much freedom agents get during a build.
 
 ### Legion projects
 
@@ -89,6 +92,35 @@ The option `uiDebug` (default on) makes every UI change get checked in a browser
 - **When it runs:** Triad watches writes. When the orchestrator, a coder or a workflow agent writes a UI file (markup, styles, component and template formats, Android layouts, and code under folders such as `components/`, `pages/`, `screens/`; not tests, stories or build output), the writer is told to run the skill. This covers files written with Write or Edit and, in a git repository, files a Bash command changes (a script, `sed`, a generator): Triad compares git's changed and untracked UI files, with their modification times and sizes, before and after each Bash call. It is told again after a later UI write.
 - **Coders report it.** A coder that changed UI files must end its reply with a `ui:` line saying what the check covered and found, or `ui: not run: <reason>`. A reply without one, or whose `ui:` line reports a check when `runs.jsonl` has no run newer than the coder's last UI write, is sent back once. Coders have the Skill tool for this skill only. Helpers are not asked.
 - **Cost:** on the `touch` bench task (touch controls for a page with a phone layout bug) the check added about $0.01 a run (4%) and 10 s, and raised the pass rate from 2/4 to 4/4 ([`../docs/results.md`](../docs/results.md)). Turn it off with `uiDebug: false`.
+
+## Tester
+
+The option `tester` (default on) has someone use the app before you do. It works in a repo whose root `settings.json` has a `tester` block; `/triad:test --setup` works the block out, checks it by starting the app and signing in, and saves it. `/triad:auto` does that by itself the first time. A repo with nothing to run gets `"tester": false`.
+
+- **When:** after a review passes (`/triad:review`, `/triad:auto`), after a `/triad:quick` task, with `/triad:test`, and, for work outside those commands, through one reminder per prompt when app code changed and nobody used the app.
+- **Which build:** Triad starts the app itself from the current code, every round, and refuses when something else already answers at its address. With `deploy` (a dev server elsewhere), the server must report the commit it runs, and that must be the one just built.
+- **What it does:** the tester works from the spec and its acceptance criteria. Diffs, history and the coder's and reviewers' reports are closed to it, and it can write nothing but its own scripts. It covers the main flow, empty states, bad input, phone width, wrong permissions, and refresh and back. A harness (`tester/browse.cjs`, Playwright) records each check, console and script errors, failed requests, server log errors and screenshots.
+- **The verdict is computed:** PASS needs a recorded passing check for every criterion (or a stated reason it cannot be tested, which is listed for you). A failed check, an uncaught script error or a 5xx answer is a FAIL whatever the tester says. An app that does not start, or a test that did not happen, is BLOCKED, never a pass.
+- **Failures** go to a coder with the steps and evidence; the project's checks run again, the fix is committed, and the app is restarted and tested again: at most 3 rounds, then you see what still fails.
+- **The report** (`NN-TEST.md` in the phase folder) has the dev link, what was tested, what still fails and what needs your eyes. Screenshots stay in `.triad/test/`, which git ignores. When the app ran inside the session (a cloud session, for example) there is no link to open, and the report says so.
+- **Shipping:** with tester settings, `/triad:ship` also needs a PASS on the code being shipped. You can accept less, with a reason that goes into the ship report.
+
+```json
+"tester": {
+  "setup": "./scripts/test-db.sh && npm ci",
+  "start": "./scripts/test-app.sh",
+  "url": "http://localhost:5174", "ready": "/healthz",
+  "logs": ["logs/api.log"],
+  "logins": { "tech": { "steps": [{ "goto": "/login" }, { "fill": ["label:Email", "tech@example.com"] }, { "fill": ["label:Password", "$TEST_TECH_PASSWORD"] }, { "click": "button:Sign in" }, { "see": "text:Dashboard" }] } },
+  "with": ["rmm"], "notes": "Email is off in this stack."
+}
+```
+
+Other keys: `stop`, `deploy` and `version`, `allowHosts` (test hosts outside this machine; anything else is out of reach for the browser), `kind: "api"` for a service with no screens, `readyMinutes`, `regression` and `devUrl`. `with` starts other repos of the session first, each with its own block. Secrets are refused in the file: write `$NAME` and set it in the environment, or in `.triad/tester.env`, which git ignores (a cloud session starts without that file, so use the environment there). Use a throwaway stack with its own data, never production; sending real email and a real Microsoft sign-in stay on your list.
+
+**When a bug still gets through**, run `/triad:missed <what happened>`. Triad reproduces it in the running app, gets a regression test that fails because of it, has it fixed until that test, the project's tests and a retest in the app pass, and logs the bug, why it was missed and the test in `.planning/MISSED.md`. If other apps could have the same kind of bug it proposes one general rule; only your yes to the question adds it, to `.planning/TESTER-RULES.md`. The tester reads the app's log, the rules of every repo in the session, and the plugin's own `tester/RULES.md` on every run; a rule reaches all your apps when it is added to that last file. There are at most 20 rules, one line each, and near-duplicates are refused.
+
+**Cost:** each test is one agent run on `testerModel` plus the time the app takes to start; each fix round adds a coder run. It has not been measured yet. Turn it off with `tester: false`.
 
 ## Cost
 
@@ -138,6 +170,8 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `fixMinor` | true | After a review passes, one coder round fixes its minor and medium-confidence findings; the checks run again and the round is undone if one fails. |
 | `notify` | true | When `/triad:auto` finishes or stops, send one push notification line: how far it got, why it stopped, the spend. Needs push notifications on in Claude Code. |
 | `uiDebug` | true | Agents that change UI files run the `triad:ui-debug` browser check; coders report it in a `ui:` line (see UI debugging). |
+| `tester` | true | Use the running app in a browser before work counts as done, in repos with a `tester` block in `settings.json` (see Tester). |
+| `testerModel` | sonnet | The tester's model tier: `haiku`, `sonnet` or `opus`. |
 | `lean` | full | The smallest complete change (see Lean): `off`, `lite`, `full` or `ultra`. |
 | `pushOnShip` | true | In a Legion project, commits stay local until `/triad:ship` (or `/triad:quick`) pushes the branch and opens the PR, so CI runs once per shipped phase. Other pushes and PR changes, from Bash or GitHub tools, are refused unless you ask for one in your own message; agents never push. A stop check that asks for unpushed commits to be pushed (a cloud session's) no longer blocks: the commits are backed up to `refs/triad-wip/<branch>` on origin, a ref outside the branches that starts no CI run. |
 | `autoMap` | true | Before planning (`/triad:plan`, `/triad:quick`, `/triad:spec`, `/triad:auto`, and in `/triad:auto` after each build), a codebase map whose source changed or that is over 30 days old has its data sections rebuilt in code, with no model call. Narrative sections are kept; a map kept in git is committed again. |
@@ -153,7 +187,7 @@ A helper brief over 40k tokens is refused at spawn: give the job to a coder, or 
 | `session.start` | Registers `delegate_menial` and `/triad`, loads this session's ledger from `$.store`; with `openPane`, opens the Triad pane. |
 | `prompt.section` `communication` | Adds the orchestrator guidance (byte-stable, for caching) to the main loop only; a `prompt.context` block would also reach every subagent. |
 | `tool.describe` | With `deferTools`, defers engine tools the tiers do not use every turn (in a clean environment: ListAgents, ReportFindings, ScheduleWakeup, Workflow); they stay reachable through ToolSearch. |
-| `agent.offer` | Offers only `triad:triad-coder`, `triad:triad-opus-coder` and `triad:triad-helper` (with `strictMenu`). |
+| `agent.offer` | Offers only Triad's agent types (with `strictMenu`). |
 | `agent.spawn` | Forces the tier's model (coder Sonnet, Opus coder Opus, helper Haiku; every agent Opus with `allOpus`) and `background: false`; refuses other agent types, spawns deeper than `maxDepth`, and spawns over the concurrency caps. Records the tree. |
 | `tool.call` `Agent` | Checks the reply against the return schema and sends a non-conforming reply back once (`maxRetries`), naming the agent id for SendMessage. |
 | `tool.call` `delegate_menial` | Coders only. Pre-flight size check (40k tokens), spawns a Haiku helper with the files it may write, waits for its answer in a child process (the hook budget does not count that wait), checks the schema, asks once for a resend. |
@@ -173,4 +207,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.4.3.
+Version 1.5.0.

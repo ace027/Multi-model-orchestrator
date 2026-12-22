@@ -113,6 +113,27 @@ export const LEGION_TOOLS = [
     inputSchema: { type: 'object', properties: { phase: { type: 'integer' }, mode: { type: 'string', enum: ['panel', 'classic'], description: 'Only when the user asked for one (--panel, --classic). Left out: the light review for a small phase (lightPlans), else settings review.default_mode.' }, intent: { type: 'string', description: 'A filter_review intent (security-only for --just-security): only its team reviews and only findings in its domains count. Skips the multi-pass evaluators and coverage.' } } },
   },
   {
+    name: 'test_run',
+    description: 'Test the running app as a user would. run: starts the current code (repo settings.json `tester`), refuses a stale build, and has the tester agent use it in a browser from the spec, with console, request and server log errors recorded; failures go to a coder and are tested again, at most 3 rounds; writes NN-TEST.md (or a report for a task). Returns PASS, FAIL or BLOCKED: only PASS means it works. setup: checks tester settings by starting the app and signing in, then saves them.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['run', 'setup'] },
+        phase: { type: 'integer', description: 'The built phase to test (default: the one in STATE.md). Leave out with task.' },
+        task: str('For work outside a phase: what the user asked for, in their words. Never a summary of the code.'),
+        criteria: strs('With task: what must be true for the user, one testable outcome each.'),
+        fix: { type: 'boolean', description: 'false: only report, no fix rounds.' },
+        config: { description: 'setup: the `tester` object for settings.json, or false for a repo with nothing to test. Secrets only as $NAME.' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'missed',
+    description: 'A bug that got past Triad. run: reproduces it in the running app, gets a regression test that fails because of it, has it fixed until that test, the project tests and a retest in the app pass, logs it in .planning/MISSED.md, commits, and may propose a general tester rule. rule: adds a proposed rule, only after the user approved it in an AskUserQuestion whose question quotes it word for word.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['run', 'rule'] }, bug: str('run: the bug in the user\'s words.'), rule: str('rule: the proposed rule, word for word.') }, required: ['action'] },
+  },
+  {
     name: 'persona_brief',
     description: 'Persona registry. With `task`: the best-matching personas, scored in code. With `agent`: that persona\'s distilled core, to put at the top of an agent brief, and its tier.',
     inputSchema: { type: 'object', properties: { task: str('Task description to match.'), agent: str('Persona id.') } },
@@ -236,8 +257,8 @@ export const LEGION_TOOLS = [
   },
   {
     name: 'ship',
-    description: 'Ship a reviewed phase, in code. check: resolve the phase, run all 6 pre-ship gates (build complete, review passed incl. unresolved CRITICAL/HIGH security findings, no blocker escalations, verification commands, tests, clean tree), write SHIP-REPORT.md and preview the PR (dry_run writes no report). The verification commands and tests run as a background job a runner agent waits on; passing results are reused on the same commit. publish (after the user chose): method pr (branch, push, labels, gh pr create, npm audit gate; without the gh CLI the PR is opened through the session GitHub MCP server, without labels), push, or mark; then post-ship verification, STATE/ROADMAP Shipped, outcome, commit. Never force-pushes. canary: run adapter.deploy_command, then checks at 1, 5 and 15 minutes within this call (about 16 minutes; stops at the first unhealthy one).',
-    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['check', 'publish', 'canary'] }, phase: { type: 'integer' }, dry_run: { type: 'boolean' }, method: { type: 'string', enum: ['pr', 'push', 'mark'] }, commands: strs('Extra canary commands.') }, required: ['action'] },
+    description: 'Ship a reviewed phase, in code. check: resolve the phase, run all 6 pre-ship gates (build complete, review passed incl. unresolved CRITICAL/HIGH security findings, no blocker escalations, verification commands, tests, clean tree) and, when the app has tester settings, that the tester passed on this code, write SHIP-REPORT.md and preview the PR (dry_run writes no report). The verification commands and tests run as a background job a runner agent waits on; passing results are reused on the same commit. publish (after the user chose): method pr (branch, push, labels, gh pr create, npm audit gate; without the gh CLI the PR is opened through the session GitHub MCP server, without labels), push, or mark; then post-ship verification, STATE/ROADMAP Shipped, outcome, commit. Never force-pushes. canary: run adapter.deploy_command, then checks at 1, 5 and 15 minutes within this call (about 16 minutes; stops at the first unhealthy one).',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['check', 'publish', 'canary'] }, phase: { type: 'integer' }, dry_run: { type: 'boolean' }, method: { type: 'string', enum: ['pr', 'push', 'mark'] }, commands: strs('Extra canary commands.'), accept_untested: str('Only when the user chose to ship although the tester did not pass: their reason. Pass it to check and publish.') }, required: ['action'] },
   },
   {
     name: 'polish',

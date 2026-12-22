@@ -12,9 +12,8 @@
 const fs = require('fs')
 const path = require('path')
 const http = require('http')
-const os = require('os')
-const { spawn, execFileSync } = require('child_process')
-const { createRequire } = require('module')
+const { spawn } = require('child_process')
+const { loadPlaywright, launch } = require('./pw.cjs')
 
 const VERSION = 1
 const args = parseArgs(process.argv.slice(2))
@@ -59,34 +58,6 @@ function summary(r) {
   }
   lines.push(`screenshots and report.json in ${path.relative(cwd, out)}; open the PNGs and look at them`)
   return lines.join('\n')
-}
-
-// Playwright: the project's, then a global one, then Triad's own cache (installed once).
-function loadPlaywright() {
-  const tries = [() => createRequire(path.join(cwd, 'package.json'))('playwright'), () => require('playwright')]
-  const cache = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'triad', 'ui')
-  tries.push(() => createRequire(path.join(cache, 'package.json'))('playwright'))
-  for (const t of tries) { try { return { pw: t(), cache } } catch {} }
-  if (args['no-install']) return { cache }
-  try {
-    fs.mkdirSync(cache, { recursive: true })
-    if (!fs.existsSync(path.join(cache, 'package.json'))) fs.writeFileSync(path.join(cache, 'package.json'), '{"private":true}\n')
-    console.error(`ui-check: installing Playwright into ${cache} (once; not into the project)`)
-    execFileSync('npm', ['install', '--no-audit', '--no-fund', '--prefix', cache, 'playwright'], { stdio: 'inherit' })
-    return { pw: createRequire(path.join(cache, 'package.json'))('playwright'), cache, installed: true }
-  } catch (e) {
-    return { cache, error: String(e.message || e).split('\n')[0] }
-  }
-}
-
-async function launch(pw, cache) {
-  try { return await pw.chromium.launch() } catch (e) {
-    if (args['no-install'] || !/Executable doesn't exist|browserType.launch/i.test(String(e.message))) throw e
-    console.error('ui-check: installing Chromium for Playwright (once)')
-    const cli = (() => { try { return createRequire(path.join(cache, 'package.json')).resolve('playwright/cli') } catch { return require.resolve('playwright/cli') } })()
-    execFileSync(process.execPath, [cli, 'install', 'chromium'], { stdio: 'inherit' })
-    return pw.chromium.launch()
-  }
 }
 
 function serveStatic(dir) {
@@ -158,7 +129,7 @@ async function main() {
   if (args.help) { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 10).join('\n')); return }
   const report = { version: VERSION, status: 'not-run', routes, widths, pages: [] }
   if (args.reason) { report.reason = `not loadable here: ${args.reason}`; return finish(report, 2) }
-  const { pw, cache, error, installed } = loadPlaywright()
+  const { pw, cache, error, installed } = loadPlaywright(cwd, args['no-install'])
   if (!pw) { report.reason = `Playwright is not available${error ? ` (${error})` : ''}`; return finish(report, 2) }
   let child, server, base = args.url
   const stop = () => { try { if (child) process.kill(-child.pid, 'SIGTERM') } catch {} ; try { server?.close() } catch {} }
@@ -174,7 +145,7 @@ async function main() {
   report.url = base
   if (!(await waitFor(base, 90_000, child))) { report.reason = `the app did not answer at ${base}${child ? ` (see ${path.relative(cwd, path.join(out, 'server.log'))})` : ''}`; return finish(report, 2) }
   let browser
-  try { browser = await launch(pw, cache) } catch (e) { report.reason = `Chromium could not start: ${String(e.message).split('\n')[0]}`; return finish(report, 2) }
+  try { browser = await launch(pw, cache, args['no-install']) } catch (e) { report.reason = `Chromium could not start: ${String(e.message).split('\n')[0]}`; return finish(report, 2) }
   report.installedPlaywright = !!installed
   const steps = args.steps ? JSON.parse(fs.readFileSync(path.resolve(cwd, args.steps), 'utf8')) : {}
   fs.mkdirSync(out, { recursive: true })

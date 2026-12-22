@@ -20,6 +20,9 @@ import { EXTENDED, extendedTool } from './legion/extended.ts'
 import { isWaitCommand, jobFiles, JOB_STOPPED, newJob, readJob, runnerBrief, startArgv } from './legion/runner.ts'
 import { loadCustomPersonas } from './legion/custom.ts'
 import { preBuildCheck, preShipAudit } from './legion/gates.ts'
+import { RULES_FILE, parseRules, testerDenies } from './legion/tester.ts'
+import { missedRun, ruleAdd, testRun, testerSetup, type TestCtx } from './legion/testrun.ts'
+import { TEST_NUDGE, changedCode, codeMark, type Mark } from './legion/testnudge.ts'
 import type { Io, RunResult } from './legion/io.ts'
 import type { Agents } from './legion/build.ts'
 import { parseState } from './legion/planning.ts'
@@ -77,6 +80,15 @@ let seq = 0
 // before anyone waited for them.
 const scopes: Record<string, Scope> = {}
 const scopeRoot: Record<string, string> = {}
+// Tester agents: the hosts they may reach and the one folder they may write.
+const testers: Record<string, { hosts: string[]; dir: string }> = {}
+const testerOf: Record<string, { hosts: string[]; dir: string }> = {} // by spawn description, until the agent has its id
+const HARNESS = 'tester/browse.cjs'
+const TESTER_TYPE = 'triad:triad-tester'
+// Rules the user said yes to in a question (the question's text quotes the rule).
+const approvedAsks: string[] = []
+// Each repo's code when the user's prompt came in; a repo leaves it once tested or reminded.
+let codeMarks = new Map<string, Mark>()
 // Option autoMap: repos whose codebase map is checked (and rebuilt if stale) by the
 // next planning tool call. Set when a planning command starts and after a build
 // changes the source; "*" stands for every repo.
@@ -84,7 +96,7 @@ const mapDue = new Set<string>()
 const MAP_COMMANDS = /^\/triad:(plan|quick|spec|auto)\b/
 const MAP_SKILLS = new Set(['triad:plan', 'triad:quick', 'triad:spec', 'triad:auto'])
 // Tools that do not read the map for planning: the map itself and the long runs.
-const NO_MAP_CHECK = new Set(['map', 'build_phase', 'review_phase', 'persona_run', 'polish', 'ship', 'estimate', 'dry_run', 'intent'])
+const NO_MAP_CHECK = new Set(['map', 'build_phase', 'review_phase', 'persona_run', 'polish', 'ship', 'estimate', 'dry_run', 'intent', 'test_run', 'missed'])
 // Inside /triad:auto a build changes the source before the next phase is planned.
 let autoRun = false
 // Option pushOnShip: whether the current turn may push (a ship command, or the
@@ -467,30 +479,36 @@ async function longRun($: any, root: string, commands: string[], label: string):
   return results
 }
 
+const testerModel = () => (['haiku', 'sonnet', 'opus'].includes(opts.testerModel) ? opts.testerModel : 'sonnet')
+
 function agentsOf($: any, log: (line: string) => void = () => {}, root = cwd): Agents {
   return {
     maxParallel: opts.maxCoders,
     async run(o) {
       const { persona, label, timeoutMs } = o
-      const prep = await prepareRun(ioOf($, root), persona, o.brief, o.scope)
+      // The tester has its own role file and works from its brief alone.
+      const prep = o.tester ? { brief: o.brief, scope: o.scope } : await prepareRun(ioOf($, root), persona, o.brief, o.scope)
       if ('deny' in prep) {
         log(`${label}: not started (${prep.deny})`)
         return { deny: prep.deny }
       }
       const { scope } = prep
-      const helper = persona.tier === 'haiku'
+      const helper = !o.tester && persona.tier === 'haiku'
       // Lean rules go to coders that may write (builds, fix rounds), not to read-only reviewers.
       const writes = !helper && scope.files_modified.length > 0 && !scope.profile?.read_only
       const brief = writes && opts.lean !== 'off' ? `${prep.brief}\n\n${leanBrief(opts.lean)}` : prep.brief
       const description = `${LEGION_MARK}${label} #${++seq}`
-      if (persona.tier === 'opus') modelFor[description] = 'opus'
+      const tier = o.tester ? testerModel() : helper ? 'haiku' : persona.tier === 'opus' ? 'opus' : 'sonnet'
+      if (o.tester || tier === 'opus') modelFor[description] = tier
+      if (o.tester) testerOf[description] = o.tester
       // An agent working another repo's plan runs in that repo.
       const where = { cwd: root }
-      const args = { subagentType: helper ? HELPER_TYPE : persona.tier === 'opus' ? 'triad:triad-opus-coder' : 'triad:triad-coder', prompt: root !== cwd ? `${brief}\n\nRepo: ${root}. Plan paths are relative to it; work there (cd ${root}).` : brief, description, model: helper ? 'haiku' : persona.tier === 'opus' ? 'opus' : 'sonnet' }
+      const args = { subagentType: o.tester ? TESTER_TYPE : helper ? HELPER_TYPE : tier === 'opus' ? 'triad:triad-opus-coder' : 'triad:triad-coder', prompt: root !== cwd ? `${brief}\n\nRepo: ${root}. Plan paths are relative to it; work there (cd ${root}).` : brief, description, model: tier }
       let s: any = root === cwd ? await $.agent.spawn(args) : await $.agent.spawn({ ...args, ...where }).catch((err: unknown) => ({ deny: String(err) }))
       // A directory the launch refuses: the agent starts in the session's, its brief naming the repo.
       if (!s?.agentId && root !== cwd) s = await $.agent.spawn(args).catch((err: unknown) => ({ deny: String(err) }))
       delete modelFor[description]
+      delete testerOf[description]
       if (!s?.agentId) {
         log(`${label}: not started (${s?.deny ?? JSON.stringify(s)})`)
         return { deny: s?.deny ?? 'the agent could not be spawned' }
@@ -534,7 +552,7 @@ function agentsOf($: any, log: (line: string) => void = () => {}, root = cwd): A
 // transcript, with a line every HEARTBEAT while it runs, so the session shows
 // what it is doing (a remote session that looked idle has been stopped mid-build).
 const HEARTBEAT = 5 * 60_000
-const LONG_TOOLS = new Set(['build_phase', 'review_phase', 'persona_run', 'polish', 'ship'])
+const LONG_TOOLS = new Set(['build_phase', 'review_phase', 'persona_run', 'polish', 'ship', 'test_run', 'missed'])
 async function legionTool($: any, name: string, rawInput: any): Promise<string> {
   const list = repos.length ? repos : [{ name: baseName(cwd), root: cwd }]
   let raw = { ...(rawInput ?? {}) }
@@ -621,8 +639,28 @@ async function legionStep($: any, io: Io, name: string, input: any, log: (line: 
     case 'build_phase': return buildRun(io, agentsOf($, log, root), input, log)
     case 'persona_run': return renderPersonaRuns(await runPersonas(io, agentsOf($, log, root), input, log))
     case 'review_phase': return (await review(io, agentsOf($, log, root), { phase: input.phase, mode: input.mode, intent: input.intent, lightPlans: opts.lightPlans, fixMinor: opts.fixMinor, lean: opts.lean, log })).text
+    case 'test_run':
+    case 'missed': {
+      if (name === 'missed' && input.action === 'rule') return ruleAdd(await testCtx($, io, log, root), input.rule)
+      if (!opts.tester) return 'Tester: off (option tester). Nothing was tested.'
+      const ctx = await testCtx($, io, log, root)
+      if (name === 'missed') return missedRun(ctx, String(input.bug ?? ''))
+      if (input.action === 'setup') return testerSetup(ctx, input.config)
+      codeMarks.delete(root)
+      return (await testRun(ctx, { phase: input.phase, task: input.task, criteria: input.criteria, fix: input.fix })).text
+    }
   }
   return `unknown tool ${name}`
+}
+
+async function testCtx($: any, io: Io, log: (line: string) => void, root: string): Promise<TestCtx> {
+  const others = await Promise.all(repos.filter(r => r.root !== root).map(async r => parseRules(await ioOf($, r.root).read(RULES_FILE))))
+  return {
+    io, agents: agentsOf($, log, root), log, harness: `${$.plugin.root}/${HARNESS}`,
+    sharedRules: [...parseRules(await ioOf($, $.plugin.root).read('tester/RULES.md')), ...others.flat()],
+    repo: name => { const p = pickRepo(repos, { repo: name }); return 'error' in p ? undefined : ioOf($, p.repo.root) },
+    approved: rule => approvedAsks.some(q => q.includes(rule)),
+  }
 }
 
 // A repo with a Legion project (.planning/PROJECT.md).
@@ -734,6 +772,11 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     // What the person typed decides whether this turn may push (pushOnShip).
     if (!e.isMeta) pushOk = SHIP_COMMAND.test(e.text.trimStart()) || (!/^\/triad:/.test(e.text.trimStart()) && askedToPush(e.text))
+    // The /triad:* commands test at their own step; other work gets one reminder at its end.
+    if (!e.isMeta) {
+      codeMarks = new Map()
+      if (opts.tester && !e.text.trimStart().startsWith('/')) await Promise.all((repos.length ? repos : [{ root: cwd }]).map(async r => { const m = await codeMark(ioOf($, r.root)).catch(() => undefined); if (m) codeMarks.set(r.root, m) }))
+    }
     if (!/^\/triad:/.test(e.text.trimStart())) return next(e)
     if (/^\/triad:plan\b/.test(e.text.trimStart())) planMark = spentOf(ledger)
     // A dry run writes nothing, the map included.
@@ -764,6 +807,7 @@ export const register: Register = (on, options) => {
       if (opts.strictMenu) return refuse(`agent type "${type}" bypasses the tiers. Use triad:triad-coder (Sonnet, a well-specified task), triad:triad-opus-coder (Opus, open-ended design or tuning) or triad:triad-helper (Haiku, menial work).`)
       return next(e)
     }
+    if (type.split(':').pop() === 'triad-tester' && !e.description.startsWith(LEGION_MARK)) return refuse('the tester is started by the test_run tool, which starts the app from the current code first (/triad:test). Load mcp__triad__test_run with ToolSearch.')
     // A delegate_menial spawn runs in the main loop, so the caller rides in the description.
     const parent = e.description.startsWith(DELEGATE_MARK) ? e.description.slice(DELEGATE_MARK.length).split(/\s/)[0] : e.parentAgentId
     const depth = depthOf(parent) + 1
@@ -786,6 +830,8 @@ export const register: Register = (on, options) => {
     }
     if (r.agentId) {
       const id = r.agentId
+      // Before anything else: a tester is held to its limits from its first call.
+      if (testerOf[e.description]) testers[id] = testerOf[e.description]!
       roles[id] = role
       parents[id] = parent
       running[role].add(id)
@@ -796,7 +842,8 @@ export const register: Register = (on, options) => {
         written[id] = new Set()
       }
       tasks[id] = e.prompt
-      if (role === 'coder') startedAt[id] = uiStartAt[id] = await nowMs($)
+      if (role === 'coder') uiStartAt[id] = await nowMs($)
+      if (role === 'coder' && type !== TESTER_TYPE) startedAt[id] = uiStartAt[id]!
       if (e.description.startsWith(LEGION_MARK)) legion.add(id)
       ensureAgent(ledger, id, { role, type, parent: parent ?? 'main', depth, status: 'running' })
       await publish($)
@@ -943,6 +990,8 @@ export const register: Register = (on, options) => {
     const id = e.agentId
     const input = e as unknown as { file_path?: string; notebook_path?: string }
     const target = input.file_path ?? input.notebook_path ?? ''
+    const tester = id ? testers[id] : undefined
+    if (tester) return absPath(target, cwd).startsWith(tester.dir + '/') ? next(e) : { deny: `triad: the tester only reports; it may write scenario files in ${tester.dir}/ and nothing else.` }
     const scope = id ? scopes[id] : undefined
     // The repo whose rules apply: a plan agent's own, else the repo the file is in.
     const wroot = (scope ? scopeRoot[id!] : repoOf(repos, target, cwd)?.root) ?? cwd
@@ -970,6 +1019,21 @@ export const register: Register = (on, options) => {
     if (target && !r.deny && !r.isError) written[id]?.add(target.startsWith(cwd + '/') ? target.slice(cwd.length + 1) : target)
     return r
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'triad: the write check failed, so the write was refused.' }))
+
+  // The tester judges the app from the spec: no diffs, no history, no one else's report, no other hosts.
+  on('tool.call', { tool: ['Bash', 'Read', 'Grep', 'Glob'] as BuiltinToolName[] }, async ($, e, next) => {
+    const t = e.agentId ? testers[e.agentId] : undefined
+    const why = t && testerDenies(e.tool, e, t.hosts)
+    return why ? { deny: `triad: ${why}` } : next(e)
+  }).catch(($, e, next) => (next.called || !e.agentId || !testers[e.agentId] ? next(e) : { deny: 'triad: the tester check failed, so the call was refused.' }))
+
+  // A tester rule is added only when the user picked it themselves (not when the dialog timed out).
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const r: any = await next(e)
+    const answers = r?.result?.answers
+    if (!e.agentId && !r?.deny && !r?.isError && answers && r.result.afkTimeoutMs === undefined) for (const [q, a] of Object.entries(answers)) if (/^add\b/i.test(String(a))) approvedAsks.push(q)
+    return r
+  })
 
   // A job's wait script (runner.ts) runs without asking, for the runner waiting
   // on it; a runner may run nothing else.
@@ -1001,13 +1065,24 @@ export const register: Register = (on, options) => {
   // A stop check (the cloud environment's) that asks for unpushed commits to be
   // pushed: in a Legion project, before /triad:ship, the commits are backed up to
   // a ref outside the branch (no workflow run) and the check no longer blocks.
+  // Then, when app code changed and nobody used the app: say so, once per prompt.
   on('classic.Stop', async ($, e, next) => {
-    const r: any = await next(e)
-    if (!opts.pushOnShip || pushOk || !r?.block || !onlyUnpushed(String(r.block)) || !(await isLegion($, cwd))) return r
-    const note = await wipBackup($)
-    try { $.ui.log(`triad: commits stay local until /triad:ship (option pushOnShip)${note ? `; ${note}` : ''}.`) } catch { /* best effort */ }
-    const { block: _drop, ...rest } = r
-    return rest
+    let r: any = await next(e)
+    if (opts.pushOnShip && !pushOk && r?.block && onlyUnpushed(String(r.block)) && (await isLegion($, cwd))) {
+      const note = await wipBackup($)
+      try { $.ui.log(`triad: commits stay local until /triad:ship (option pushOnShip)${note ? `; ${note}` : ''}.`) } catch { /* best effort */ }
+      const { block: _drop, ...rest } = r
+      r = rest
+    }
+    if (r?.block || !codeMarks.size || budgetLevel() === 'over') return r
+    const marks = codeMarks
+    codeMarks = new Map()
+    const notes: string[] = []
+    for (const [root, mark] of marks) {
+      const files = await changedCode(ioOf($, root), mark).catch(() => [])
+      if (files.length) notes.push(TEST_NUDGE(files, repos.length > 1 ? repos.find(x => x.root === root)?.name : undefined))
+    }
+    return notes.length ? { ...r, block: notes.join('\n\n') } : r
   }).catch(($, e, next) => next(e))
 
   // Legion's hooks, always on: STATE.md must be sane before an agent starts, and

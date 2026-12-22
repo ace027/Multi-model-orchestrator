@@ -28,20 +28,23 @@ export type Options = {
   repos: string
   autoMap: boolean
   pushOnShip: boolean
+  tester: boolean
+  testerModel: string
 }
 
 export const DEFAULTS: Options = {
   maxDepth: 2, maxCoders: 4, maxHelpers: 6, maxRetries: 1, strictMenu: true,
   compress: true, compressThreshold: 4_000, deferTools: true,
   haikuCeiling: 95_000, haikuWrapAt: 80_000, openPane: false, coderMinutes: 20, allOpus: false,
-  maxSpend: 0, maxProjectSpend: 0, lightPlans: 2, fixMinor: true, notify: true, lean: 'full', uiDebug: true, repos: '', autoMap: true, pushOnShip: true,
+  maxSpend: 0, maxProjectSpend: 0, lightPlans: 2, fixMinor: true, notify: true, lean: 'full', uiDebug: true, repos: '', autoMap: true, pushOnShip: true, tester: true, testerModel: 'sonnet',
 }
 
 // Plugin agent types are namespaced (`triad:triad-coder`); match the suffix.
 export function roleOfType(subagentType: string | undefined): Role | undefined {
   if (!subagentType) return undefined
   const name = subagentType.split(':').pop()
-  if (name === 'triad-coder' || name === 'triad-opus-coder') return 'coder'
+  // The tester shares the coders' cap and depth; its writes and commands are held in register.ts.
+  if (name === 'triad-coder' || name === 'triad-opus-coder' || name === 'triad-tester') return 'coder'
   if (name === 'triad-helper') return 'helper'
   return undefined
 }

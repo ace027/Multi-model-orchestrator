@@ -35,7 +35,9 @@ export function loadSettings(text: string | undefined): { settings: Settings; wa
   if (user && !existing && !('integrations' in user)) user = undefined // some other tool's settings.json
   const settings = merge(SETTINGS, user ?? {}) as Settings
   // Legion fills missing keys from its defaults, so a partial file is valid: check the merged result.
-  if (user) for (const e of validate(SCHEMAS.settings, settings)) warnings.push(`settings.json ${e}`)
+  // tester is Triad's own key (tester.ts checks it); Legion's schema does not know it.
+  const { tester: _tester, ...legion } = settings as any
+  if (user) for (const e of validate(SCHEMAS.settings, legion)) warnings.push(`settings.json ${e}`)
   if (!user?.execution?.commit_prefix) settings.execution.commit_prefix = existing ? SETTINGS.execution.commit_prefix : 'triad'
   if (!MODES.includes(settings.control_mode)) {
     warnings.push(`control_mode "${settings.control_mode}" is not one of ${MODES.join(', ')}; using guarded`)
@@ -101,7 +103,7 @@ export function checkWrite(rel: string, s: Scope): Decision {
   const auto = s.mode === 'autonomous'
   if (p.read_only && !auto) return { action: 'deny', reason: `control mode ${s.mode} is read-only: do not write ${rel}. Put the change in your answer as a suggestion (path, what, why) instead.` }
   const forbidden = s.files_forbidden.find(f => overlaps(rel, f))
-  const outside = !s.files_modified.some(f => overlaps(rel, f))
+  const outside = !s.files_modified.some(f => f === '**' || overlaps(rel, f))
   if (!forbidden && !outside) return { action: 'allow' }
   const why = forbidden ? `${rel} is in files_forbidden of plan ${s.planId} (${forbidden})` : `${rel} is not in files_modified of plan ${s.planId}`
   if (p.file_scope_restriction && !auto) return { action: 'deny', reason: `${why}. Control mode ${s.mode}: return status blocked, naming the file the plan needs.` }
