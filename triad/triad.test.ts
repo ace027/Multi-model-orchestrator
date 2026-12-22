@@ -66,11 +66,14 @@ describe('ledger', () => {
     expect(near(costOf('haiku', usage(10_000, 0, 85_000, 0)), (10_000 * 0.1 + 85_000 * 0.01) / 1e6)).toBe(true)
     expect(near(costOf('haiku', usage(10_000, 0, 85_000, 6_000)), (10_000 * 0.5 + 85_000 * 0.05 + 6_000 * 0.625) / 1e6)).toBe(true)
   })
-  test('prices the main loop\'s cache writes at the 1-hour rate', () => {
+  test('prices cache writes by the lifetime the request reports', () => {
     const l = emptyLedger()
-    recordStep(l, undefined, 'claude-opus-5-5', usage(10, 2349, 147_681, 39_871, 'claude-opus-5-5'))
+    recordStep(l, undefined, 'claude-opus-5-5', { ...usage(10, 2349, 147_681, 39_871, 'claude-opus-5-5'), ephemeral_1h_input_tokens: 39_871 })
     // The CLI reported $0.3955242 for exactly this usage.
     expect(Math.abs(l.tiers.opus.cost - 0.3955242) < 1e-9).toBe(true)
+    // Five-minute writes, main loop included: $0.030318 (opus) and $0.0164565 (sonnet) from the CLI.
+    expect(Math.abs(costOf('opus', usage(2, 4, 12_025, 5_565)) - 0.030318) < 1e-9).toBe(true)
+    expect(Math.abs(costOf('sonnet', usage(2, 4, 12_025, 6_084)) - 0.0164565) < 1e-9).toBe(true)
   })
   test('accumulates per tier and per agent', () => {
     const l = emptyLedger()

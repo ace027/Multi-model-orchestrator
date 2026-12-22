@@ -1,0 +1,58 @@
+{
+  "task": "csvimport",
+  "config": "triad55",
+  "options": {},
+  "seconds": 76,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 262,
+  "linesRemoved": 1,
+  "check": "score 30/30 own-tests pass tests-added True failed=[]",
+  "score": [
+    30.0,
+    30.0
+  ],
+  "cost": 0.31417579999999995,
+  "turns": 8,
+  "tokens": {
+    "inputTokens": 12,
+    "outputTokens": 9085,
+    "cacheReadInputTokens": 116514,
+    "cacheCreationInputTokens": 21825
+  },
+  "totalTokens": 147436,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 12,
+      "outputTokens": 9085,
+      "cacheReadInputTokens": 116514,
+      "cacheCreationInputTokens": 21825,
+      "costUSD": 0.31417579999999995
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 6
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": 0.3796508,
+  "rep": 0,
+  "work": "/tmp/bench-triad55-csvimport-flehnyor/repo"
+}

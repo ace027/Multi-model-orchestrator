@@ -10,8 +10,8 @@ Docs to read first (and follow where they differ from this spec):
 
 ## 1. Goals
 
-1. **Opus 5.5 orchestrates**: decomposes work, makes architecture decisions, reviews diffs, decides retries. Never reads raw files or long outputs.
-2. **Sonnet 5.5 codes**: implements one well-scoped task per agent, in a fresh context.
+1. **Opus orchestrates** (5.6 now): decomposes work, makes architecture decisions, reviews diffs, decides retries. Never reads raw files or long outputs.
+2. **Sonnet codes** (5.6 now): implements one well-scoped task per agent, in a fresh context.
 3. **Haiku 5.5 does menial work**: search/exploration, running tests and summarizing failures, log triage, formatting, docs lookup, turning an approved plan into a task checklist, and **writing boilerplate code** (scaffolding, config files, repetitive CRUD/test stubs, mechanical renames and moves). Anything that needs design judgment goes to Sonnet.
 4. **Hierarchy**: Opus spawns Sonnet; Sonnet may spawn Haiku where useful; Haiku never spawns. Max depth 2 below the orchestrator.
 5. **Token efficiency is the primary metric** (see section 7).

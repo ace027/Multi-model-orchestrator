@@ -1,0 +1,58 @@
+{
+  "task": "refunds",
+  "config": "triad56",
+  "options": {},
+  "seconds": 36,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 113,
+  "linesRemoved": 14,
+  "check": "score 18/18 own-tests pass tests-added True failed=[]",
+  "score": [
+    18.0,
+    18.0
+  ],
+  "cost": 0.198061,
+  "turns": 4,
+  "tokens": {
+    "inputTokens": 8,
+    "outputTokens": 4483,
+    "cacheReadInputTokens": 63095,
+    "cacheCreationInputTokens": 19150
+  },
+  "totalTokens": 86736,
+  "byModel": {
+    "claude-opus-5-6": {
+      "inputTokens": 8,
+      "outputTokens": 4483,
+      "cacheReadInputTokens": 63095,
+      "cacheCreationInputTokens": 19150,
+      "costUSD": 0.198061
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 4
+    }
+  },
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": 0.255511,
+  "rep": 0,
+  "work": "/tmp/bench-triad56-refunds-legw02iy/repo"
+}

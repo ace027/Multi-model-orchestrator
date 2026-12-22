@@ -7,15 +7,17 @@ export type Usage = {
   output_tokens: number
   cache_read_input_tokens: number
   cache_creation_input_tokens: number
+  // The part of the cache writes made for one hour (absent when no write named its lifetime).
+  ephemeral_1h_input_tokens?: number
 }
 
 // USD per million tokens. Cache writes are the 5-minute rate (1.25x input); the
-// main loop writes with the 1-hour TTL (2x input), measured against the CLI's
-// own cost in the Phase 2 acceptance run.
+// part a request reports as written for one hour costs 2x input. The CLI picks
+// the lifetime, so it is read from the usage, never assumed.
 type Rate = { in: number; out: number; read: number; write: number }
 const RATES: Record<Tier, Rate> = {
   opus: { in: 4, out: 20, read: 0.2, write: 5 },
-  sonnet: { in: 2, out: 10, read: 0.2, write: 2.5 },
+  sonnet: { in: 2, out: 10, read: 0.1, write: 2.5 },
   haiku: { in: 0.1, out: 0.5, read: 0.01, write: 0.125 },
 }
 const HAIKU_OVER: Rate = { in: 0.5, out: 2.5, read: 0.05, write: 0.625 }
@@ -24,11 +26,11 @@ export const HAIKU_LINE = 100_000
 
 export const promptTokens = (u: Usage) => u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
 
-export function costOf(tier: Tier | 'other', u: Usage, hourCache = false): number {
+export function costOf(tier: Tier | 'other', u: Usage): number {
   if (tier === 'other') return 0
   const r = tier === 'haiku' && promptTokens(u) > HAIKU_LINE ? HAIKU_OVER : RATES[tier]
-  const write = hourCache ? r.in * 2 : r.write
-  return (u.input_tokens * r.in + u.output_tokens * r.out + u.cache_read_input_tokens * r.read + u.cache_creation_input_tokens * write) / 1e6
+  const hour = Math.min(u.ephemeral_1h_input_tokens ?? 0, u.cache_creation_input_tokens)
+  return (u.input_tokens * r.in + u.output_tokens * r.out + u.cache_read_input_tokens * r.read + (u.cache_creation_input_tokens - hour) * r.write + hour * r.in * 2) / 1e6
 }
 
 export type Totals = { requests: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
@@ -90,7 +92,7 @@ function add(t: Totals, u: Usage, cost: number) {
 // One model request (a `turn.step` result).
 export function recordStep(l: Ledger, agentId: string | undefined, model: string, u: Usage) {
   const tier = tierOfModel(model)
-  const cost = costOf(tier, u, !agentId)
+  const cost = costOf(tier, u)
   add((l.tiers[tier] ??= zero()), u, cost)
   const row = ensureAgent(l, agentId ?? 'main', {})
   add(row, u, cost)

@@ -1,0 +1,70 @@
+{
+  "task": "snake",
+  "config": "ctriad55",
+  "options": {},
+  "seconds": 91,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 306,
+  "linesRemoved": 0,
+  "check": "score 36/36 rules 26/26 ui 7/7 replay 3/3 own-tests pass tests-added True failed=[]",
+  "score": [
+    36.0,
+    36.0
+  ],
+  "cost": 0.3030962,
+  "turns": 6,
+  "tokens": {
+    "inputTokens": 28,
+    "outputTokens": 10620,
+    "cacheReadInputTokens": 254115,
+    "cacheCreationInputTokens": 36391
+  },
+  "totalTokens": 301154,
+  "byModel": {
+    "claude-opus-5-5": {
+      "inputTokens": 12,
+      "outputTokens": 3169,
+      "cacheReadInputTokens": 104622,
+      "cacheCreationInputTokens": 15310,
+      "costUSD": 0.1609024
+    },
+    "claude-sonnet-5-5": {
+      "inputTokens": 16,
+      "outputTokens": 7451,
+      "cacheReadInputTokens": 149493,
+      "cacheCreationInputTokens": 21081,
+      "costUSD": 0.14219379999999998
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 6
+    },
+    "a122e33a8b77855a1": {
+      "role": "coder",
+      "depth": 1,
+      "requests": 8
+    }
+  },
+  "uiChecks": {
+    "ran": 1,
+    "notRun": 0
+  },
+  "ledgerCost": 0.3030962,
+  "rep": 0,
+  "work": "/tmp/bench-ctriad55-snake-ei8hcb5k/repo"
+}

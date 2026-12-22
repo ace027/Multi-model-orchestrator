@@ -463,3 +463,29 @@ The fix takes UI files from the coder's `changes:` list as well as Write/Edit, a
 Both failures with the option off are the phone layout (no viewport tag: the page lays out at 980 px). With it on, the coders' checker runs flagged it and they added the tag. The check adds about $0.02 of Sonnet per coder and 10 s; the orchestrator spent slightly less, so the total rose about $0.01 (4%), within the noise of four runs.
 
 The first "on" round found a bug: every coder was sent back once although it had run the checker (three deleted `.triad/` with its run log, one edited and checked in one Bash command and the edit was dated after the check). That cost about $0.06 and 9 s a run. Fixed in 9590eb6 (checker runs are read from the Bash output; an edit in the same command as a check is dated first; briefs say to leave `.triad/`); the "on" row is the rerun.
+
+## Opus 5.6 and Sonnet 5.6 against 5.5 (`bench/results/models56`, `models56reps`, `models56coders`)
+
+Triad's defaults with the `opus` and `sonnet` aliases pinned to each generation, on the same CLI (2.1.354) and the same day; Haiku is 5.5 in both. Prices per token are the same for the two generations. Every run passed; the only lost check was one of 55 in a 5.5 `toolkit` run. One run per cell except `toolkit` under Triad (mean of 3).
+
+| Task | Triad on 5.5 | Triad on 5.6 | Opus 5.6 alone |
+|---|---|---|---|
+| Toolkit (five modules) | $0.90, 144 s, 4-5 coders | $0.71, 178 s, no coders | $0.87, 222 s |
+| CSV import | $0.31, 76 s | $0.31, 72 s | $0.34, 81 s |
+| Refunds | $0.18, 35 s | $0.20, 36 s | $0.21, 41 s |
+| Snake | $0.32, 82 s | $0.34, 81 s | $0.36, 98 s |
+
+With the prompt telling the orchestrator to use coders (one run each):
+
+| Task | 5.5 | 5.6 |
+|---|---|---|
+| Toolkit | $0.85, 131 s | $1.02, 136 s |
+| CSV import | $0.34, 103 s | $0.47, 118 s |
+| Snake | $0.30, 91 s | $0.40, 144 s |
+
+Findings:
+- **Opus 5.6 delegates less.** On `toolkit` it wrote all five modules itself in 3 of 3 runs, where 5.5 briefed coders in 3 of 3. That cost 21% less and took about 24% longer.
+- **Coders cost more on 5.6:** 26% more over the three tasks when forced, from more output by both tiers. So the default, letting the orchestrator decide, stays, and the guide is unchanged.
+- Triad on 5.6 was cheaper than Opus 5.6 alone on all four tasks (5-18%). The gaps on the small tasks are within the noise of single runs.
+- **The ledger read 13-29% high** in the first round: Sonnet cache reads were priced at $0.20 per million instead of $0.10, and the main loop's cache writes always as one-hour writes when the CLI billed five-minute ones. Fixed in 1.4.1; in the 10 runs after the fix the ledger equals the CLI's cost.
+- Total spend: $11.66.

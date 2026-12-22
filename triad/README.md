@@ -165,7 +165,7 @@ A helper brief over 40k tokens is refused at spawn: give the job to a coder, or 
 | `command.run` `/triad` | Prints the tree, tokens and cost per tier, and budgets. `/triad pane` opens the same as a live pane. |
 | `ui.render` `Pane` `triad` | The Triad pane: the agent tree (role, tier, status, requests, tokens, cost per agent), spend per tier and in total, the session's measured cost once known, and running coders and helpers against their caps. It redraws on every spawn, request and finished turn, from a view the hooks keep in `$.state`. Under 60 columns each row shows cost only. |
 
-The ledger prices every request per tier, including Haiku's rate above 100k prompt tokens (cache reads and writes count toward that line), and the main loop's 1-hour cache writes. It counts the plugin's own Haiku one-shots under `compressor`; the CLI's cost report leaves those out. It is kept in `$.store` (`ledger:<session id>`) and in `.triad/ledger.json`.
+The ledger prices every request per tier, including Haiku's rate above 100k prompt tokens (cache reads and writes count toward that line), and one-hour cache writes where a request reports them. It counts the plugin's own Haiku one-shots under `compressor`; the CLI's cost report leaves those out. It is kept in `$.store` (`ledger:<session id>`) and in `.triad/ledger.json`.
 
 [`../docs/results.md`](../docs/results.md) has the measurements from each build phase: the ledger against the CLI's billing, the token savings from compression and deferral, the Haiku ceiling, and the Legion workflow runs.
 
@@ -173,4 +173,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.4.0.
+Version 1.4.1.
