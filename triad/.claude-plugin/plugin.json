@@ -1,6 +1,6 @@
 {
   "name": "triad",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "author": { "name": "ace027" },
   "homepage": "https://github.com/ace027/Multi-model-orchestrator",
   "description": "Tiered-model orchestration: Opus orchestrates and takes open-ended coding, Sonnet codes, Haiku does menial work. The mod enforces the tiers and keeps a token ledger.",
@@ -15,7 +15,7 @@
     "maxCoders": {
       "type": "number",
       "title": "Max concurrent coders",
-      "description": "Coder agents (triad-coder and triad-opus-coder) running at once.",
+      "description": "Coder agents (triad-coder and triad-opus-coder, and the tester) running at once.",
       "default": 4
     },
     "maxHelpers": {
@@ -113,6 +113,19 @@
       "title": "UI debugging",
       "description": "An agent that changes a UI file (markup, styles, components, screens) is told to run the triad:ui-debug skill: load the UI in a browser at desktop and phone widths, read the console, look at screenshots and fix what the change broke. A coder's reply must report it in a ui: line or is sent back once.",
       "default": true
+    },
+    "tester": {
+      "type": "boolean",
+      "title": "Test the running app before work is done",
+      "description": "In a repo whose settings.json has a tester block (/triad:test --setup writes it), a tester agent uses the running app in a browser after a review passes or a task is finished; failures are fixed and tested again, up to 3 rounds, and /triad:ship waits for a pass.",
+      "default": true
+    },
+    "testerModel": {
+      "type": "string",
+      "title": "Tester model",
+      "description": "The model tier the tester agent runs on.",
+      "options": ["haiku", "sonnet", "opus"],
+      "default": "sonnet"
     },
     "pushOnShip": {
       "type": "boolean",

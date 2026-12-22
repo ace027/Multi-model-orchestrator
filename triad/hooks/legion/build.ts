@@ -28,7 +28,8 @@ export type AgentRun = { agentId?: string; answer?: string; deny?: string }
 export interface Agents {
   // Starts an agent on a brief and resolves with its final answer. timeoutMs
   // replaces the default wait; an agent that does not answer in time is denied.
-  run(o: { persona: Persona; brief: string; scope: Scope; label: string; timeoutMs?: number }): Promise<AgentRun>
+  // tester: runs as triad:triad-tester, held to these hosts and this one folder.
+  run(o: { persona: Persona; brief: string; scope: Scope; label: string; timeoutMs?: number; tester?: { hosts: string[]; dir: string } }): Promise<AgentRun>
   // A follow-up message to an agent that already answered; resolves with its new answer.
   followUp(agentId: string, text: string): Promise<string | undefined>
   // Writes the mod saw this agent make (relative paths), and warnings it gave.

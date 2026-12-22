@@ -8,6 +8,7 @@ import { commit, dirtyFiles, runVerification } from './build.ts'
 import { ensureLabel, ghInfo, ghRecordPr, issueOf, phaseBranch, prUrlIn, FOOTER } from './github.ts'
 import type { VerifyRun } from './render.ts'
 import { preShipAudit } from './gates.ts'
+import { testGate } from './testgate.ts'
 
 export type Check = { name: string; pass: boolean; detail: string[]; extra?: string; skipped?: boolean }
 export type Gate = { n: number; name: string; ph: PhaseFiles; checks: Check[]; verify: VerifyRun[]; test?: VerifyRun; testCommand?: string }
@@ -79,7 +80,7 @@ const GATE_CACHE = `${GATE_DIR}/results.json`
 export type GateMeta = { phase: number; head: string; commands: { plan?: string; command: string }[] }
 const headOf = async (io: Io) => { const r = await io.run(['git', 'rev-parse', 'HEAD']); return r.exitCode === 0 ? r.stdout.trim() : '' }
 
-export async function shipGate(io: Io, opts: { phase?: number }): Promise<Gate | string> {
+export async function shipGate(io: Io, opts: { phase?: number; accept_untested?: string }): Promise<Gate | string> {
   const p = await loadProject(io)
   const s = await resolveScope(io, p, opts.phase)
   if (s.error) return s.error
@@ -96,6 +97,11 @@ export async function shipGate(io: Io, opts: { phase?: number }): Promise<Gate |
   checks.push({ name: 'Review passed', pass: !!ph.review && !blockers.length, detail: !ph.review ? ['GATE FAIL: No review found. Run /triad:review before shipping.'] : blockers.length ? [`GATE FAIL: ${blockers.length} unresolved blockers in review.`, ...blockers.map(b => `- ${b}`)] : [] })
   const esc = Object.values(ph.summaries).reduce((a, t) => a + blockerEscalations(t), 0)
   checks.push({ name: 'No blocker escalations', pass: esc === 0, detail: esc ? [`GATE FAIL: ${esc} unresolved blocker escalations.`] : [] })
+  // A tester that failed, was blocked or has not seen this code: the user may accept that, with a reason.
+  const tg = await testGate(io, n, ph.rel)
+  const accepted = String(opts.accept_untested ?? '').trim()
+  if (tg.state === 'pass') checks.push({ name: 'Tester passed', pass: true, detail: [] })
+  if (tg.state === 'fail') checks.push(accepted ? { name: 'Tester passed', pass: true, detail: [], extra: `NOT passed, accepted by the user: ${accepted.replace(/[|\n]/g, ' ')}` } : { name: 'Tester passed', pass: false, detail: [`GATE FAIL: ${tg.why}`] })
   const clean: Check = { name: 'Clean working tree', pass: !dirty.length, detail: dirty.length ? ['GATE FAIL: Uncommitted changes in working tree. Commit or stash before shipping.', ...dirty.slice(0, 20).map(f => `- ${f}`)] : [] }
   const testCommand = await detectTestCommand(io, p.settings)
   const meta: GateMeta = { phase: n, head: await headOf(io), commands: [...ph.plans.flatMap(pl => (pl.fm.verification_commands ?? []).map(command => ({ plan: pl.id, command }))), ...(testCommand ? [{ command: testCommand }] : [])] }
@@ -125,7 +131,7 @@ export async function shipGate(io: Io, opts: { phase?: number }): Promise<Gate |
 
 export function renderGate(g: Gate): string {
   const passed = g.checks.filter(c => c.pass).length
-  const out = [`## Pre-Ship Gate: Phase ${g.n}`, '| Check | Status |', '|-------|--------|', ...g.checks.map(c => `| ${c.name} | ${c.skipped ? 'Not run' : c.pass ? 'Pass' : 'FAIL'}${c.extra ? ` (${c.extra})` : ''} |`), '', `**Result**: ${passed} of 6 gates passed`]
+  const out = [`## Pre-Ship Gate: Phase ${g.n}`, '| Check | Status |', '|-------|--------|', ...g.checks.map(c => `| ${c.name} | ${c.skipped ? 'Not run' : c.pass ? 'Pass' : 'FAIL'}${c.extra ? ` (${c.extra})` : ''} |`), '', `**Result**: ${passed} of ${g.checks.length} gates passed`]
   const fails = g.checks.filter(c => !c.pass)
   if (fails.length) out.push('', ...fails.flatMap(c => c.detail), ...(g.checks.some(c => c.skipped) ? ['The verification commands and tests did not run: the gates above fail first.'] : []), '', 'Ship blocked — resolve the above issues and re-run /triad:ship.')
   return out.join('\n')
@@ -174,10 +180,10 @@ export function renderPrBody(g: Gate, issue?: number): string {
 const reportPath = (g: Gate) => `${g.ph.rel}/SHIP-REPORT.md`
 
 // Gate + report. With dry_run nothing is written.
-export async function shipCheck(io: Io, opts: { phase?: number; dry_run?: boolean }): Promise<string> {
+export async function shipCheck(io: Io, opts: { phase?: number; dry_run?: boolean; accept_untested?: string }): Promise<string> {
   const g = await shipGate(io, opts)
   if (typeof g === 'string') return g
-  const head = [...(opts.dry_run ? ['DRY RUN — ship checks will run but no PRs, pushes, or state changes will be made', ''] : []), `Ship scope: Phase ${g.n} — ${g.name}`, '', renderGate(g)]
+  const head = [...(opts.dry_run ? ['DRY RUN — ship checks will run but no PRs, pushes, or state changes will be made', ''] : []), `Ship scope: Phase ${g.n} — ${g.name}`, '', renderGate(g), ...(g.checks.some(c => c.name === 'Tester passed') ? [] : ['Tester: not set up, so nobody used the app before this ship (/triad:test --setup).'])]
   if (g.checks.some(c => !c.pass)) return head.join('\n')
   const report = renderShipReport(g, io.now())
   if (!opts.dry_run) await io.write(reportPath(g), report)
@@ -189,7 +195,7 @@ export async function shipCheck(io: Io, opts: { phase?: number; dry_run?: boolea
 }
 
 // Publish, then post-ship bookkeeping.
-export async function shipPublish(io: Io, opts: { phase?: number; method: 'pr' | 'push' | 'mark' }): Promise<string> {
+export async function shipPublish(io: Io, opts: { phase?: number; method: 'pr' | 'push' | 'mark'; accept_untested?: string }): Promise<string> {
   const g = await shipGate(io, opts)
   if (typeof g === 'string') return g
   const own = reportPath(g)
