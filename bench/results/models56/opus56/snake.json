@@ -1,0 +1,43 @@
+{
+  "task": "snake",
+  "config": "opus56",
+  "options": null,
+  "seconds": 98,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 501,
+  "linesRemoved": 0,
+  "check": "score 36/36 rules 26/26 ui 7/7 replay 3/3 own-tests pass tests-added True failed=[]",
+  "score": [
+    36.0,
+    36.0
+  ],
+  "cost": 0.35801599999999995,
+  "turns": 6,
+  "tokens": {
+    "inputTokens": 10,
+    "outputTokens": 11410,
+    "cacheReadInputTokens": 107555,
+    "cacheCreationInputTokens": 21653
+  },
+  "totalTokens": 140628,
+  "byModel": {
+    "claude-opus-5-6": {
+      "inputTokens": 10,
+      "outputTokens": 11410,
+      "cacheReadInputTokens": 107555,
+      "cacheCreationInputTokens": 21653,
+      "costUSD": 0.35801599999999995
+    }
+  },
+  "compression": null,
+  "deferredTools": null,
+  "agents": null,
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": null,
+  "rep": 0,
+  "work": "/tmp/bench-opus56-snake-1f7vxx3b/repo"
+}

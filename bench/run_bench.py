@@ -53,14 +53,16 @@ CONFIGS = {
     # The defaults with the opus and sonnet aliases pinned to a model generation (MODELS).
     "triad55": {},
     "triad56": {},
+    "ctriad55": {},
+    "ctriad56": {},
     "opus55": None,
     "opus56": None,
 }
 MODELS = {f"{c}{g[0]}{g[2]}": {f"ANTHROPIC_DEFAULT_{t.upper()}_MODEL": f"claude-{t}-{g}" for t in ("opus", "sonnet")}
-          for c in ("triad", "opus") for g in ("5-5", "5-6")}
+          for c in ("triad", "ctriad", "opus") for g in ("5-5", "5-6")}
 CODER_PROMPT = (PROMPT + " Do not write the implementation or the tests yourself: brief Triad coders"
                 " (triad:triad-coder, or triad:triad-opus-coder for open-ended parts) to do it, then check their work.")
-PROMPTS = {"cnolean": CODER_PROMPT, "clean": CODER_PROMPT, "uion": CODER_PROMPT, "uioff": CODER_PROMPT}
+PROMPTS = {"cnolean": CODER_PROMPT, "clean": CODER_PROMPT, "ctriad55": CODER_PROMPT, "ctriad56": CODER_PROMPT, "uion": CODER_PROMPT, "uioff": CODER_PROMPT}
 # Coders load the triad:ui-debug skill with the Skill tool.
 EXTRA_TOOLS = {"uion": ",Skill", "uioff": ",Skill"}
 LEGION_PROMPT = ("/legion:quick Do the task described in TASK.md. This is a non-interactive run: "

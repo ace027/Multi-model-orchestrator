@@ -1,0 +1,58 @@
+{
+  "task": "snake",
+  "config": "triad56",
+  "options": {},
+  "seconds": 81,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 370,
+  "linesRemoved": 0,
+  "check": "score 36/36 rules 26/26 ui 7/7 replay 3/3 own-tests pass tests-added True failed=[]",
+  "score": [
+    36.0,
+    36.0
+  ],
+  "cost": 0.3352636,
+  "turns": 11,
+  "tokens": {
+    "inputTokens": 16,
+    "outputTokens": 8944,
+    "cacheReadInputTokens": 149798,
+    "cacheCreationInputTokens": 25272
+  },
+  "totalTokens": 184030,
+  "byModel": {
+    "claude-opus-5-6": {
+      "inputTokens": 16,
+      "outputTokens": 8944,
+      "cacheReadInputTokens": 149798,
+      "cacheCreationInputTokens": 25272,
+      "costUSD": 0.3352636
+    }
+  },
+  "compression": {
+    "calls": 0,
+    "rawTokens": 0,
+    "outTokens": 0
+  },
+  "deferredTools": [
+    "ListAgents",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "Workflow"
+  ],
+  "agents": {
+    "main": {
+      "role": "orchestrator",
+      "depth": 0,
+      "requests": 7
+    }
+  },
+  "uiChecks": {
+    "ran": 1,
+    "notRun": 0
+  },
+  "ledgerCost": 0.41107960000000004,
+  "rep": 0,
+  "work": "/tmp/bench-triad56-snake-54kp1qln/repo"
+}

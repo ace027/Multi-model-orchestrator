@@ -1,0 +1,43 @@
+{
+  "task": "toolkit",
+  "config": "opus56",
+  "options": null,
+  "seconds": 222,
+  "exit": 0,
+  "success": true,
+  "linesAdded": 1252,
+  "linesRemoved": 0,
+  "check": "score 55/55 own-tests pass tests-added True failed=[]",
+  "score": [
+    55.0,
+    55.0
+  ],
+  "cost": 0.8716648,
+  "turns": 7,
+  "tokens": {
+    "inputTokens": 12,
+    "outputTokens": 30486,
+    "cacheReadInputTokens": 193784,
+    "cacheCreationInputTokens": 44628
+  },
+  "totalTokens": 268910,
+  "byModel": {
+    "claude-opus-5-6": {
+      "inputTokens": 12,
+      "outputTokens": 30486,
+      "cacheReadInputTokens": 193784,
+      "cacheCreationInputTokens": 44628,
+      "costUSD": 0.8716648
+    }
+  },
+  "compression": null,
+  "deferredTools": null,
+  "agents": null,
+  "uiChecks": {
+    "ran": 0,
+    "notRun": 0
+  },
+  "ledgerCost": null,
+  "rep": 0,
+  "work": "/tmp/bench-opus56-toolkit-bub4je7p/repo"
+}
