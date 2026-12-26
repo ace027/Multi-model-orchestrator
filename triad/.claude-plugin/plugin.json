@@ -1,6 +1,6 @@
 {
   "name": "triad",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "author": { "name": "ace027" },
   "homepage": "https://github.com/ace027/Multi-model-orchestrator",
   "description": "Tiered-model orchestration: Opus orchestrates and takes open-ended coding, Sonnet codes, Haiku does menial work. The mod enforces the tiers and keeps a token ledger.",
@@ -35,6 +35,13 @@
       "title": "Run every agent on Opus",
       "description": "A comparison baseline: the same workflow and limits, with coders and helpers on Opus instead of Sonnet and Haiku.",
       "default": false
+    },
+    "coderModel": {
+      "type": "string",
+      "title": "Coder model",
+      "description": "The model tier the coder agent (triad:triad-coder) runs on. Opus coders cost more.",
+      "options": ["sonnet", "opus"],
+      "default": "sonnet"
     },
     "maxRetries": {
       "type": "number",

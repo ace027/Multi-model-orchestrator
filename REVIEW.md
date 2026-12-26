@@ -11,7 +11,7 @@ Check each item below. A "no" blocks the merge unless the pull request explains 
 
 - Deterministic work (parsing, validation, counting, ordering, verdicts) is in code under `triad/hooks/`, not in command prose for the model to carry out.
 - A rule agents must follow is enforced by a hook or a tool's checks, not only stated in a prompt.
-- Tier routing is intact: coders run on sonnet, helpers on haiku, only the orchestrator spawns agents, and nothing loosens the caps, the helper write scope or permissions. That includes autonomous mode, which never approves tool calls.
+- Tier routing is intact: coders run on sonnet (or on opus, with `coderModel`), helpers on haiku, only the orchestrator spawns agents, and nothing loosens the caps, the helper write scope or permissions. That includes autonomous mode, which never approves tool calls.
 - Control modes behave as `docs/control-modes.md` says. The authority decision log is written where a decision is made.
 - Agent replies that hand work back are not accepted as done; the reply must finish the work, or return `blocked` or `partial` with what is left.
 - Errors are reported, not swallowed: a failed check stops the step or appears in its output.

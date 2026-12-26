@@ -3,7 +3,7 @@
 Triad is a Claude Code plugin that splits development work across three model tiers to spend fewer tokens:
 
 - **Orchestrator (Opus):** the main session. It decomposes the work, makes design decisions, reviews diffs and decides retries.
-- **Coders (Sonnet):** `triad:triad-coder` agents. Each implements one well-scoped task in a fresh context.
+- **Coders (Sonnet, option `coderModel`):** `triad:triad-coder` agents. Each implements one well-scoped task in a fresh context.
 - **Opus coders:** `triad:triad-opus-coder` agents, for open-ended pieces (a game AI, an architecture, tuning, visual polish). They share the coder cap and report format.
 - **Tester (Sonnet, option `testerModel`):** the `triad:triad-tester` agent. It uses the running app in a browser, from the spec, and only reports (see Tester). Triad's tools start it, never the orchestrator directly.
 - **Helpers (Haiku):** `triad:triad-helper` agents. They do menial work: search, running tests and summarizing failures, log triage, formatting, docs lookup and boilerplate. They make no design decisions.
@@ -164,6 +164,7 @@ Set them in `/plugin` settings, or for a headless run with `--settings '{"plugin
 | `haikuWrapAt` | 80000 | At this prompt size a helper is told to finish. |
 | `coderMinutes` | 20 | After this long a coder is told to stop tuning, check its work and report (0: off). |
 | `allOpus` | false | Comparison baseline: every agent runs on Opus (and the Haiku ceiling is off). |
+| `coderModel` | sonnet | The model tier of `triad:triad-coder`: `sonnet` or `opus`. Reviewers and other personas on the Sonnet tier run on this agent too, so they follow it. The tester and helpers do not. |
 | `maxSpend` | 0 | Spending budget per session, in USD (0: none). At 80% a notice; at the limit running agents are told to wrap up, and new agents and workflow steps are refused until it is raised. |
 | `maxProjectSpend` | 0 | The same budget across every session on the project, in USD (0: none). Each session's spend is kept in `.planning/SPEND.json`, written as each workflow step starts and committed with it, so a resumed `/triad:auto` or a fresh clone still counts it (all but the last few turns of each session). |
 | `lightPlans` | 2 | A phase with at most this many plans runs the light process: planning skips the board, spec, proposals, persona table and security and design passes, and review uses two reviewers for two cycles (plus a closing round when the last cycle only raised a few new findings). 0: always the full process. |
@@ -188,7 +189,7 @@ A helper brief over 40k tokens is refused at spawn: give the job to a coder, or 
 | `prompt.section` `communication` | Adds the orchestrator guidance (byte-stable, for caching) to the main loop only; a `prompt.context` block would also reach every subagent. |
 | `tool.describe` | With `deferTools`, defers engine tools the tiers do not use every turn (in a clean environment: ListAgents, ReportFindings, ScheduleWakeup, Workflow); they stay reachable through ToolSearch. |
 | `agent.offer` | Offers only Triad's agent types (with `strictMenu`). |
-| `agent.spawn` | Forces the tier's model (coder Sonnet, Opus coder Opus, helper Haiku; every agent Opus with `allOpus`) and `background: false`; refuses other agent types, spawns deeper than `maxDepth`, and spawns over the concurrency caps. Records the tree. |
+| `agent.spawn` | Forces the tier's model (coder `coderModel`, Opus coder Opus, helper Haiku; every agent Opus with `allOpus`) and `background: false`; refuses other agent types, spawns deeper than `maxDepth`, and spawns over the concurrency caps. Records the tree. |
 | `tool.call` `Agent` | Checks the reply against the return schema and sends a non-conforming reply back once (`maxRetries`), naming the agent id for SendMessage. |
 | `tool.call` `delegate_menial` | Coders only. Pre-flight size check (40k tokens), spawns a Haiku helper with the files it may write, waits for its answer in a child process (the hook budget does not count that wait), checks the schema, asks once for a resend. |
 | `tool.call` `Bash`/`Grep`/`Read` | With `compress`, output over `compressThreshold` tokens (Read: log-like files only) is saved to `.triad/out/` and replaced by its error lines, verbatim, plus a Haiku summary (chunked at 60k tokens, merged). A failed Bash call keeps its failure. A helper whose next request would pass its ceiling gets a pointer to the saved output instead of the output. |
@@ -207,4 +208,4 @@ The ledger prices every request per tier, including Haiku's rate above 100k prom
 
 `claude plugin test triad` runs the test suites; [`../CONTRIBUTING.md`](../CONTRIBUTING.md) has the other checks and the conventions. The test kit drops `agentId` from a plugin's own `$.agent.spawn`, so the `delegate_menial` round trip is covered by the live run in `bench/run_accept.sh` instead.
 
-Version 1.5.0.
+Version 1.6.0.

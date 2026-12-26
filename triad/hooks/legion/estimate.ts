@@ -69,7 +69,7 @@ export function calibrate(history: StepRecord[] | undefined): Calibration {
 
 export type PhaseEstimate = { phase: number; name: string; plans: number; planned: boolean; opusPlans: number; light: boolean; done: string[]; plan: number; build: number; review: number; total: number }
 
-export async function estimate(io: Io, o: { lightPlans: number; allOpus?: boolean; history?: StepRecord[] }): Promise<{ phases: PhaseEstimate[]; text: string }> {
+export async function estimate(io: Io, o: { lightPlans: number; allOpus?: boolean; opusCoders?: boolean; history?: StepRecord[] }): Promise<{ phases: PhaseEstimate[]; text: string }> {
   const p = await loadProject(io)
   if (!p.roadmap?.rows.length) return { phases: [], text: 'No Legion project here: run /triad:start (or /triad:auto with a goal) first.' }
   const c = calibrate(o.history)
@@ -78,7 +78,7 @@ export async function estimate(io: Io, o: { lightPlans: number; allOpus?: boolea
     const ph = await loadPhase(io, p, row.phase)
     const planned = ph.plans.length > 0
     const plans = planned ? ph.plans.length : (row.plans ?? p.roadmap.phases.find(x => x.phase === row.phase)?.plans ?? 2)
-    const opusPlans = ph.plans.filter(x => x.fm.model === 'opus').length
+    const opusPlans = o.opusCoders ? plans : ph.plans.filter(x => x.fm.model === 'opus').length
     const light = isLight(plans, o.lightPlans)
     const complete = phaseDone(row.status)
     const built = complete || (planned && ph.plans.every(x => ph.summaries[x.id] !== undefined))

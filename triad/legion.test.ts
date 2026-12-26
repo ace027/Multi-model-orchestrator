@@ -385,6 +385,9 @@ describe('build and review', () => {
     expect(e.text).toMatch(/maxProjectSpend/)
     await build(io, fakeAgents(io))
     expect((await estimate(io, { lightPlans: 2 })).phases[0]!.build).toBe(0)
+    const opus = await estimate(io, { lightPlans: 2, opusCoders: true })
+    expect(opus.phases[1]!.opusPlans).toBe(4)
+    expect(Math.abs(opus.phases[1]!.build - 1.2 * 4)).toBeLessThan(1e-9)
     expect((await estimate(memIo(), { lightPlans: 2 })).text).toMatch(/No Legion project/)
   })
   test('build: an agent answer saved before a restart is verified and committed without running the agent again', async () => {

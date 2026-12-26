@@ -115,6 +115,23 @@ describe('hooks', () => {
     expect(log.spawns.map(s => s.model)).toEqual(['opus', 'opus'])
   })
 
+  test('coderModel opus moves the coder only', { options: { coderModel: 'opus' } }, async ($, on) => {
+    const log = { writes: {}, spawns: [] as any[] }
+    world(on, log)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'do it', description: 'c' })
+    await $.agent.spawn({ subagentType: 'triad:triad-helper', prompt: 'list files in src/', description: 'h' })
+    expect(log.spawns.map(s => s.model)).toEqual(['opus', 'haiku'])
+  })
+
+  test('an unknown coderModel falls back to Sonnet', { options: { coderModel: 'gpt' } }, async ($, on) => {
+    const log = { writes: {}, spawns: [] as any[] }
+    world(on, log)
+    await start($)
+    await $.agent.spawn({ subagentType: 'triad:triad-coder', prompt: 'do it', description: 'c' })
+    expect(log.spawns[0].model).toBe('sonnet')
+  })
+
   test('runs the Opus coder on Opus, counted against the coder cap', async ($, on) => {
     const log = { writes: {}, spawns: [] as any[] }
     world(on, log)
