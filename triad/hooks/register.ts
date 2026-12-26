@@ -238,7 +238,7 @@ async function recordStepUsd($: any, step: StepKind, phase: number | undefined, 
     const shape = await phaseShape(ioOf($, root), phase, opts.lightPlans)
     if (!shape?.plans) return
     const all = ((await $.store.get(STEPS_KEY)) as StepRecord[] | undefined) ?? []
-    const rec: StepRecord = { project: root, session: sessionId, phase: shape.phase, step, plans: shape.plans, opusPlans: shape.opusPlans, light: shape.light, ...(opts.allOpus ? { allOpus: true } : {}), usd: Math.round(usd * 10000) / 10000, at: new Date().toISOString() }
+    const rec: StepRecord = { project: root, session: sessionId, phase: shape.phase, step, plans: shape.plans, opusPlans: opusCoders() ? shape.plans : shape.opusPlans, light: shape.light, ...(opts.allOpus ? { allOpus: true } : {}), usd: Math.round(usd * 10000) / 10000, at: new Date().toISOString() }
     const i = all.findIndex(x => x.project === root && x.session === sessionId && x.phase === rec.phase && x.step === step)
     // Planning is measured from its start, so its line is replaced; a resumed
     // build or review adds to the line.
@@ -479,6 +479,9 @@ async function longRun($: any, root: string, commands: string[], label: string):
   return results
 }
 
+// The model of triad:triad-coder; allOpus wins over it.
+const coderModel = () => (opts.coderModel === 'opus' ? 'opus' : 'sonnet')
+const opusCoders = () => !opts.allOpus && coderModel() === 'opus'
 const testerModel = () => (['haiku', 'sonnet', 'opus'].includes(opts.testerModel) ? opts.testerModel : 'sonnet')
 
 function agentsOf($: any, log: (line: string) => void = () => {}, root = cwd): Agents {
@@ -631,7 +634,7 @@ async function legionStep($: any, io: Io, name: string, input: any, log: (line: 
       const spend = lines.length ? `\nBudget: ${lines.join('; ')}${b.level === 'over' ? `: ${b.option} reached, stop` : ''}.` : ''
       return `${repos.length > 1 ? `Repo ${repos.find(r => r.root === root)?.name ?? root} (${root})\n` : ''}${await statusText(io)}\n\nValidate: ${v.text}\n${controlModeLine(await controlMode(io))}\n${await processLine(io, opts.lightPlans)}${spend}${opts.notify ? '' : '\nNotify: off (option notify).'}\nLean: ${opts.lean} (option lean)${opts.lean === 'ultra' ? ': planning cuts scope the goal does not justify' : ''}.`
     }
-    case 'estimate': return (await estimate(io, { lightPlans: opts.lightPlans, allOpus: opts.allOpus, history: (await $.store.get(STEPS_KEY)) as StepRecord[] | undefined })).text
+    case 'estimate': return (await estimate(io, { lightPlans: opts.lightPlans, allOpus: opts.allOpus, opusCoders: opusCoders(), history: (await $.store.get(STEPS_KEY)) as StepRecord[] | undefined })).text
     case 'project_init': return projectInit(io, input)
     case 'plan_write': return planWrite(io, input)
     case 'plan_check': return planCheck(io, Number(input.phase))
@@ -824,7 +827,7 @@ export const register: Register = (on, options) => {
       // The orchestrator's own coder briefs get the lean rules here; workflow briefs got them in agentsOf.
       const own = role === 'coder' && !e.description.startsWith(LEGION_MARK)
       const extra = [own && opts.lean !== 'off' ? leanBrief(opts.lean) : '', own && opts.uiDebug ? UI_BRIEF : ''].filter(Boolean)
-      r = await next({ ...e, ...(extra.length ? { prompt: [e.prompt, ...extra].join('\n\n') } : {}), model: opts.allOpus ? 'opus' : modelFor[e.description] ?? modelOfType(type) ?? MODEL_FOR[role], background: false })
+      r = await next({ ...e, ...(extra.length ? { prompt: [e.prompt, ...extra].join('\n\n') } : {}), model: opts.allOpus ? 'opus' : modelFor[e.description] ?? (type.split(':').pop() === 'triad-coder' ? coderModel() : modelOfType(type)) ?? MODEL_FOR[role], background: false })
     } finally {
       reserved[role]--
     }

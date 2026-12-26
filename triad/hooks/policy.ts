@@ -18,6 +18,7 @@ export type Options = {
   openPane: boolean
   coderMinutes: number
   allOpus: boolean
+  coderModel: string
   maxSpend: number
   maxProjectSpend: number
   lightPlans: number
@@ -35,7 +36,7 @@ export type Options = {
 export const DEFAULTS: Options = {
   maxDepth: 2, maxCoders: 4, maxHelpers: 6, maxRetries: 1, strictMenu: true,
   compress: true, compressThreshold: 4_000, deferTools: true,
-  haikuCeiling: 95_000, haikuWrapAt: 80_000, openPane: false, coderMinutes: 20, allOpus: false,
+  haikuCeiling: 95_000, haikuWrapAt: 80_000, openPane: false, coderMinutes: 20, allOpus: false, coderModel: 'sonnet',
   maxSpend: 0, maxProjectSpend: 0, lightPlans: 2, fixMinor: true, notify: true, lean: 'full', uiDebug: true, repos: '', autoMap: true, pushOnShip: true, tester: true, testerModel: 'sonnet',
 }
 
